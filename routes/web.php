@@ -49,6 +49,11 @@ Route::middleware(['auth', EnsurePosRole::class])->group(function () {
     Route::post('/pos/cash-flows', [PosController::class, 'storeCashFlow'])->name('pos.cash-flows.store');
     Route::delete('/pos/cash-flows/{id}', [PosController::class, 'destroyCashFlow'])->name('pos.cash-flows.destroy');
 
+    // Laporan Keuangan (Saldo Tunai & Rekening) + Transfer Kas (Rekening <-> Tunai)
+    Route::get('/pos/finance-report', [PosController::class, 'financeReport'])->name('pos.finance-report');
+    Route::post('/pos/cash-transfers', [PosController::class, 'storeCashTransfer'])->name('pos.cash-transfers.store');
+    Route::delete('/pos/cash-transfers/{id}', [PosController::class, 'destroyCashTransfer'])->name('pos.cash-transfers.destroy');
+
     // Pengaturan Kasir & Profil Printer
     Route::post('/pos/settings', [PosController::class, 'saveSettings'])->name('pos.settings.save');
 

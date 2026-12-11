@@ -73,6 +73,8 @@ import {
     LayoutGrid,
     Columns,
     LayoutDashboard,
+    Landmark,
+    ArrowLeftRight,
 } from 'lucide-react';
 import { useAppearance } from '@/hooks/use-appearance';
 import { getAutoMenuImage } from '@/lib/menu-image';
@@ -443,6 +445,7 @@ type PosActiveTab =
     | 'cash_flow'
     | 'reports'
     | 'profit_loss'
+    | 'finance'
     | 'settings';
 
 /**
@@ -1507,6 +1510,25 @@ function PosContent({
         useState<string>('all');
     const [isExportingPlExcel, setIsExportingPlExcel] = useState(false);
 
+    // --- FINANCIAL REPORT & CASH TRANSFER STATE (LAPORAN KEUANGAN) ---
+    const [financePeriod, setFinancePeriod] = useState<
+        'all' | 'this_month' | 'custom_month'
+    >('all');
+    const [financeMonth, setFinanceMonth] = useState<string>(() =>
+        getLocalMonthString(),
+    );
+    const [financeData, setFinanceData] = useState<any>(null);
+    const [isLoadingFinance, setIsLoadingFinance] = useState(false);
+    const [transferDirection, setTransferDirection] = useState<
+        'bank_to_cash' | 'cash_to_bank'
+    >('bank_to_cash');
+    const [transferAmount, setTransferAmount] = useState<number | ''>('');
+    const [transferDescription, setTransferDescription] = useState<string>('');
+    const [transferDate, setTransferDate] = useState<string>(() =>
+        getLocalDateString(),
+    );
+    const [isSavingTransfer, setIsSavingTransfer] = useState(false);
+
     // --- INVENTORY VIEW STATE ---
     const [inventorySearch, setInventorySearch] = useState('');
     const [inventoryFilter, setInventoryFilter] = useState<
@@ -2057,6 +2079,107 @@ function PosContent({
             fetchProfitLossReport(plPeriod, plDate, plMonth);
         }
     }, [activeTab, plPeriod, plDate, plMonth, canAccessProfitLoss]);
+
+    // Fetch Financial Report (Saldo Tunai & Rekening + Transfer Kas)
+    const fetchFinanceReport = async (
+        period = financePeriod,
+        month = financeMonth,
+    ) => {
+        setIsLoadingFinance(true);
+        try {
+            const params = new URLSearchParams();
+            params.set('period', period);
+            if (period === 'custom_month') {
+                params.set('month', month);
+            }
+            const res = await fetch(`/pos/finance-report?${params.toString()}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            setFinanceData(data);
+        } catch (err) {
+            console.error('Failed to load finance report:', err);
+            showToast('Gagal memuat laporan keuangan');
+        } finally {
+            setIsLoadingFinance(false);
+        }
+    };
+
+    useEffect(() => {
+        if (activeTab === 'finance') {
+            fetchFinanceReport(financePeriod, financeMonth);
+        }
+    }, [activeTab, financePeriod, financeMonth]);
+
+    const handleSaveCashTransfer = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const amt = Number(transferAmount);
+        if (!amt || amt <= 0) {
+            showToast('Masukkan nominal transfer kas yang valid');
+            return;
+        }
+        setIsSavingTransfer(true);
+        try {
+            const csrfToken =
+                (
+                    document.querySelector(
+                        'meta[name="csrf-token"]',
+                    ) as HTMLMetaElement
+                )?.content || '';
+            const res = await fetch('/pos/cash-transfers', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+                body: JSON.stringify({
+                    direction: transferDirection,
+                    amount: amt,
+                    description: transferDescription.trim() || null,
+                    date: transferDate,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                throw new Error(data.message || 'Gagal mencatat transfer kas');
+            }
+            showToast('Transfer kas berhasil dicatat');
+            setTransferAmount('');
+            setTransferDescription('');
+            fetchFinanceReport(financePeriod, financeMonth);
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal mencatat transfer kas');
+        } finally {
+            setIsSavingTransfer(false);
+        }
+    };
+
+    const handleDeleteCashTransfer = async (id: number) => {
+        if (!confirm('Hapus riwayat transfer kas ini?')) return;
+        try {
+            const csrfToken =
+                (
+                    document.querySelector(
+                        'meta[name="csrf-token"]',
+                    ) as HTMLMetaElement
+                )?.content || '';
+            const res = await fetch(`/pos/cash-transfers/${id}`, {
+                method: 'DELETE',
+                headers: {
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                throw new Error(data.message || 'Gagal menghapus transfer kas');
+            }
+            showToast('Riwayat transfer kas berhasil dihapus');
+            fetchFinanceReport(financePeriod, financeMonth);
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menghapus transfer kas');
+        }
+    };
 
     const handleExportProfitLossExcel = () => {
         setIsExportingPlExcel(true);
@@ -4535,6 +4658,20 @@ function PosContent({
                                     <span>Laporan Laba Rugi</span>
                                 </button>
                             )}
+
+                            {/* Laporan Keuangan & Transfer Kas (Saldo Tunai & Rekening) */}
+                            <button
+                                type="button"
+                                onClick={() => navigateToTab('finance')}
+                                className={`flex w-full cursor-pointer items-center gap-4 px-5 py-3.5 text-left text-sm font-semibold transition ${
+                                    activeTab === 'finance'
+                                        ? 'bg-[#f0f2f5] font-bold text-stone-900 dark:bg-stone-800 dark:text-stone-100'
+                                        : 'text-stone-800 hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800/60'
+                                }`}
+                            >
+                                <Landmark className="h-5 w-5 shrink-0 stroke-[2.2] text-sky-600 dark:text-sky-400" />
+                                <span>Laporan Keuangan</span>
+                            </button>
 
                             {/* 6. Pengaturan */}
                             <button
@@ -8508,6 +8645,446 @@ function PosContent({
                             </button>
                         </div>
                     )}
+                </div>
+            )}
+
+            {/* ========================================================================= */}
+            {/* VIEW 5B: LAPORAN KEUANGAN (SALDO TUNAI, REKENING & TRANSFER KAS)          */}
+            {/* ========================================================================= */}
+            {activeTab === 'finance' && (
+                <div className="mx-auto w-full max-w-6xl min-w-0 flex-1 space-y-5 overflow-y-auto bg-[#f4f6f6] p-3.5 sm:space-y-6 sm:p-6 dark:bg-stone-950">
+                    {/* Header & Period Filter */}
+                    <div className="flex flex-col justify-between gap-4 border-b border-stone-200 pb-4 sm:flex-row sm:items-center dark:border-stone-800">
+                        <div>
+                            <h2 className="flex items-center gap-2 text-lg font-bold text-brand-950 dark:text-white">
+                                <Landmark className="h-5 w-5 text-sky-600 dark:text-sky-400" />
+                                <span>Laporan Keuangan &amp; Transfer Kas</span>
+                            </h2>
+                            <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-300">
+                                Rekap total saldo tunai, saldo rekening (QRIS, Transfer Bank, Debit), dan mutasi transfer kas
+                            </p>
+                        </div>
+
+                        <div className="flex max-w-full flex-wrap items-center gap-2">
+                            <div className="scrollbar-none flex max-w-full items-center overflow-x-auto rounded-xl border border-stone-200 bg-white p-1 text-xs font-semibold shadow-2xs dark:border-stone-800 dark:bg-stone-900">
+                                <button
+                                    type="button"
+                                    onClick={() => setFinancePeriod('all')}
+                                    className={`shrink-0 cursor-pointer rounded-lg px-3 py-1.5 font-bold whitespace-nowrap transition ${
+                                        financePeriod === 'all'
+                                            ? 'bg-brand-700 text-white shadow-xs'
+                                            : 'text-stone-600 hover:text-brand-950 dark:text-stone-300 dark:hover:text-white'
+                                    }`}
+                                >
+                                    Semua Waktu
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setFinancePeriod('this_month')}
+                                    className={`shrink-0 cursor-pointer rounded-lg px-3 py-1.5 font-bold whitespace-nowrap transition ${
+                                        financePeriod === 'this_month'
+                                            ? 'bg-brand-700 text-white shadow-xs'
+                                            : 'text-stone-600 hover:text-brand-950 dark:text-stone-300 dark:hover:text-white'
+                                    }`}
+                                >
+                                    Bulan Ini
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setFinancePeriod('custom_month')}
+                                    className={`shrink-0 cursor-pointer rounded-lg px-3 py-1.5 font-bold whitespace-nowrap transition ${
+                                        financePeriod === 'custom_month'
+                                            ? 'bg-brand-700 text-white shadow-xs'
+                                            : 'text-stone-600 hover:text-brand-950 dark:text-stone-300 dark:hover:text-white'
+                                    }`}
+                                >
+                                    Custom Bulan
+                                </button>
+                            </div>
+
+                            {financePeriod === 'custom_month' && (
+                                <input
+                                    type="month"
+                                    value={financeMonth}
+                                    onChange={(e) => setFinanceMonth(e.target.value)}
+                                    className="rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-900 shadow-2xs outline-none focus:border-brand-600 dark:border-stone-700 dark:bg-stone-800 dark:text-white"
+                                />
+                            )}
+
+                            <button
+                                type="button"
+                                onClick={() => fetchFinanceReport(financePeriod, financeMonth)}
+                                disabled={isLoadingFinance}
+                                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-bold text-stone-700 shadow-2xs transition hover:bg-stone-50 disabled:opacity-60 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+                            >
+                                <RefreshCw className={`h-3.5 w-3.5 ${isLoadingFinance ? 'animate-spin' : ''}`} />
+                                <span>Refresh</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Period Info */}
+                    {financeData?.period_title && (
+                        <div className="flex items-center justify-between px-1 text-xs text-stone-600 dark:text-stone-400">
+                            <span className="flex items-center gap-1.5 font-semibold text-stone-800 dark:text-stone-200">
+                                <Calendar className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                                <span>
+                                    Periode Laporan: <strong>{financeData.period_title}</strong>
+                                </span>
+                            </span>
+                            {isLoadingFinance && (
+                                <span className="flex items-center gap-1 text-[11px] font-semibold text-brand-700 dark:text-emerald-400">
+                                    <RefreshCw className="h-3 w-3 animate-spin" />
+                                    <span>Memuat...</span>
+                                </span>
+                            )}
+                        </div>
+                    )}
+
+                    {/* 3 Summary Balance Cards */}
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                        {/* Total Saldo */}
+                        <div className="rounded-2xl border border-brand-200 bg-gradient-to-br from-brand-800 to-brand-950 p-5 text-white shadow-sm dark:border-stone-700">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold tracking-wider text-brand-100 uppercase">
+                                    Total Saldo (Tunai + Rekening)
+                                </span>
+                                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15">
+                                    <Wallet className="h-5 w-5 text-white" />
+                                </div>
+                            </div>
+                            <div className="mt-3 text-2xl font-black tracking-tight sm:text-3xl">
+                                Rp {formatRp(financeData?.summary?.total_saldo ?? 0)}
+                            </div>
+                            <p className="mt-1.5 text-[11px] text-brand-100/90">
+                                Akumulasi posisi kas tunai &amp; saldo rekening bank
+                            </p>
+                        </div>
+
+                        {/* Saldo Tunai */}
+                        <div className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-2xs dark:border-emerald-900/50 dark:bg-stone-900">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold tracking-wider text-emerald-700 uppercase dark:text-emerald-400">
+                                    Total Saldo Tunai
+                                </span>
+                                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
+                                    <Banknote className="h-5 w-5" />
+                                </div>
+                            </div>
+                            <div className="mt-3 text-2xl font-black tracking-tight text-stone-900 sm:text-3xl dark:text-white">
+                                Rp {formatRp(financeData?.summary?.saldo_tunai ?? 0)}
+                            </div>
+                            <p className="mt-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+                                Penjualan tunai + kas masuk - kas keluar + transfer masuk
+                            </p>
+                        </div>
+
+                        {/* Saldo Rekening */}
+                        <div className="rounded-2xl border border-sky-200 bg-white p-5 shadow-2xs dark:border-sky-900/50 dark:bg-stone-900">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold tracking-wider text-sky-700 uppercase dark:text-sky-400">
+                                    Total Saldo Rekening
+                                </span>
+                                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-400">
+                                    <Landmark className="h-5 w-5" />
+                                </div>
+                            </div>
+                            <div className="mt-3 text-2xl font-black tracking-tight text-stone-900 sm:text-3xl dark:text-white">
+                                Rp {formatRp(financeData?.summary?.saldo_rekening ?? 0)}
+                            </div>
+                            <p className="mt-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+                                Penjualan QRIS, Transfer Bank &amp; Debit + mutasi kas
+                            </p>
+                        </div>
+                    </div>
+
+                    {/* 2 Columns: Rincian Saldo Tunai & Rincian Saldo Rekening */}
+                    <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                        {/* Rincian Tunai */}
+                        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs dark:border-stone-800 dark:bg-stone-900">
+                            <h3 className="flex items-center gap-2 border-b border-stone-100 pb-3 text-sm font-bold text-stone-900 dark:border-stone-800 dark:text-white">
+                                <Banknote className="h-4 w-4 text-emerald-600" />
+                                <span>Rincian Kas Tunai</span>
+                            </h3>
+                            <div className="mt-3 space-y-2.5 text-xs">
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-stone-800/60">
+                                    <span className="text-stone-600 dark:text-stone-300">
+                                        Penjualan Tunai ({financeData?.summary?.cash_count ?? 0} trx)
+                                    </span>
+                                    <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                        + Rp {formatRp(financeData?.summary?.cash_sales ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-stone-800/60">
+                                    <span className="text-stone-600 dark:text-stone-300">
+                                        Kas Masuk Laci (Modal / Pemasukan Lain)
+                                    </span>
+                                    <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                        + Rp {formatRp(financeData?.summary?.cash_in ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-stone-800/60">
+                                    <span className="text-stone-600 dark:text-stone-300">
+                                        Kas Keluar Laci (Operasional / Beban)
+                                    </span>
+                                    <span className="font-bold text-rose-600 dark:text-rose-400">
+                                        - Rp {formatRp(financeData?.summary?.cash_out ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-stone-800/60">
+                                    <span className="text-stone-600 dark:text-stone-300">
+                                        Transfer Masuk (Rekening → Tunai)
+                                    </span>
+                                    <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                        + Rp {formatRp(financeData?.summary?.bank_to_cash ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-stone-800/60">
+                                    <span className="text-stone-600 dark:text-stone-300">
+                                        Transfer Keluar (Tunai → Rekening)
+                                    </span>
+                                    <span className="font-bold text-rose-600 dark:text-rose-400">
+                                        - Rp {formatRp(financeData?.summary?.cash_to_bank ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between border-t border-stone-200 pt-2.5 text-sm font-black text-stone-900 dark:border-stone-700 dark:text-white">
+                                    <span>Saldo Akhir Tunai</span>
+                                    <span className="text-emerald-700 dark:text-emerald-400">
+                                        Rp {formatRp(financeData?.summary?.saldo_tunai ?? 0)}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Rincian Rekening */}
+                        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs dark:border-stone-800 dark:bg-stone-900">
+                            <h3 className="flex items-center gap-2 border-b border-stone-100 pb-3 text-sm font-bold text-stone-900 dark:border-stone-800 dark:text-white">
+                                <Landmark className="h-4 w-4 text-sky-600" />
+                                <span>Rincian Saldo Rekening (Non-Tunai)</span>
+                            </h3>
+                            <div className="mt-3 space-y-2.5 text-xs">
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-stone-800/60">
+                                    <span className="text-stone-600 dark:text-stone-300">
+                                        Penjualan QRIS ({financeData?.summary?.qris_count ?? 0} trx)
+                                    </span>
+                                    <span className="font-bold text-sky-700 dark:text-sky-400">
+                                        + Rp {formatRp(financeData?.summary?.qris_sales ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-stone-800/60">
+                                    <span className="text-stone-600 dark:text-stone-300">
+                                        Penjualan Transfer Bank ({financeData?.summary?.transfer_count ?? 0} trx)
+                                    </span>
+                                    <span className="font-bold text-sky-700 dark:text-sky-400">
+                                        + Rp {formatRp(financeData?.summary?.transfer_sales ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-stone-800/60">
+                                    <span className="text-stone-600 dark:text-stone-300">
+                                        Penjualan Kartu Debit / EDC ({financeData?.summary?.debit_count ?? 0} trx)
+                                    </span>
+                                    <span className="font-bold text-sky-700 dark:text-sky-400">
+                                        + Rp {formatRp(financeData?.summary?.debit_sales ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-stone-800/60">
+                                    <span className="text-stone-600 dark:text-stone-300">
+                                        Transfer Masuk (Tunai → Rekening)
+                                    </span>
+                                    <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                        + Rp {formatRp(financeData?.summary?.cash_to_bank ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3 py-2.5 dark:bg-stone-800/60">
+                                    <span className="text-stone-600 dark:text-stone-300">
+                                        Transfer Keluar (Rekening → Tunai)
+                                    </span>
+                                    <span className="font-bold text-rose-600 dark:text-rose-400">
+                                        - Rp {formatRp(financeData?.summary?.bank_to_cash ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between border-t border-stone-200 pt-2.5 text-sm font-black text-stone-900 dark:border-stone-700 dark:text-white">
+                                    <span>Saldo Akhir Rekening</span>
+                                    <span className="text-sky-700 dark:text-sky-400">
+                                        Rp {formatRp(financeData?.summary?.saldo_rekening ?? 0)}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Menu Transfer Kas (Rekening <-> Tunai) & Riwayat Transfer */}
+                    <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+                        {/* Form Transfer Kas */}
+                        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs lg:col-span-5 dark:border-stone-800 dark:bg-stone-900">
+                            <h3 className="flex items-center gap-2 border-b border-stone-100 pb-3 text-sm font-bold text-stone-900 dark:border-stone-800 dark:text-white">
+                                <ArrowLeftRight className="h-4 w-4 text-amber-600" />
+                                <span>Transfer Kas (Rekening ↔ Tunai)</span>
+                            </h3>
+
+                            <form onSubmit={handleSaveCashTransfer} className="mt-4 space-y-4">
+                                <div>
+                                    <label className="mb-1.5 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                                        Arah Transfer Kas
+                                    </label>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <button
+                                            type="button"
+                                            onClick={() => setTransferDirection('bank_to_cash')}
+                                            className={`cursor-pointer rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
+                                                transferDirection === 'bank_to_cash'
+                                                    ? 'border-sky-600 bg-sky-50 text-sky-800 shadow-2xs dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-300'
+                                                    : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300'
+                                            }`}
+                                        >
+                                            Rekening → Tunai
+                                            <span className="mt-0.5 block text-[10px] font-normal opacity-80">
+                                                Tarik ke kas tunai
+                                            </span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setTransferDirection('cash_to_bank')}
+                                            className={`cursor-pointer rounded-xl border px-3 py-2.5 text-xs font-bold transition ${
+                                                transferDirection === 'cash_to_bank'
+                                                    ? 'border-emerald-600 bg-emerald-50 text-emerald-800 shadow-2xs dark:border-emerald-500 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                                    : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-300'
+                                            }`}
+                                        >
+                                            Tunai → Rekening
+                                            <span className="mt-0.5 block text-[10px] font-normal opacity-80">
+                                                Setor tunai ke bank
+                                            </span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                    <div>
+                                        <label className="mb-1 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                                            Nominal Transfer (Rp)
+                                        </label>
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            required
+                                            placeholder="Contoh: 500000"
+                                            value={transferAmount}
+                                            onChange={(e) =>
+                                                setTransferAmount(
+                                                    e.target.value === ''
+                                                        ? ''
+                                                        : Number(e.target.value),
+                                                )
+                                            }
+                                            className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-sm font-bold text-stone-900 outline-none focus:border-brand-600 dark:border-stone-700 dark:bg-stone-800 dark:text-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="mb-1 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                                            Tanggal Transfer
+                                        </label>
+                                        <input
+                                            type="date"
+                                            value={transferDate}
+                                            onChange={(e) => setTransferDate(e.target.value)}
+                                            className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-900 outline-none focus:border-brand-600 dark:border-stone-700 dark:bg-stone-800 dark:text-white"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label className="mb-1 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                                        Keterangan / Catatan (Opsional)
+                                    </label>
+                                    <input
+                                        type="text"
+                                        placeholder={
+                                            transferDirection === 'bank_to_cash'
+                                                ? 'Contoh: Tarik tunai ATM untuk uang kembalian'
+                                                : 'Contoh: Setor uang tunai kasir ke rekening BCA'
+                                        }
+                                        value={transferDescription}
+                                        onChange={(e) => setTransferDescription(e.target.value)}
+                                        className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-900 outline-none focus:border-brand-600 dark:border-stone-700 dark:bg-stone-800 dark:text-white"
+                                    />
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    disabled={isSavingTransfer}
+                                    className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-brand-800 disabled:opacity-60"
+                                >
+                                    <ArrowLeftRight className="h-4 w-4" />
+                                    <span>
+                                        {isSavingTransfer
+                                            ? 'Menyimpan...'
+                                            : 'Catat Transfer Kas'}
+                                    </span>
+                                </button>
+                            </form>
+                        </div>
+
+                        {/* Riwayat Transfer Kas */}
+                        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs lg:col-span-7 dark:border-stone-800 dark:bg-stone-900">
+                            <div className="flex items-center justify-between border-b border-stone-100 pb-3 dark:border-stone-800">
+                                <h3 className="text-sm font-bold text-stone-900 dark:text-white">
+                                    Riwayat Transfer Kas
+                                </h3>
+                                <span className="text-xs font-semibold text-stone-500">
+                                    {(financeData?.transfers || []).length} mutasi
+                                </span>
+                            </div>
+
+                            <div className="mt-3 max-h-80 space-y-2.5 overflow-y-auto pr-1">
+                                {(financeData?.transfers || []).length === 0 ? (
+                                    <div className="py-10 text-center text-xs text-stone-400">
+                                        Belum ada riwayat transfer kas pada periode ini.
+                                    </div>
+                                ) : (
+                                    (financeData?.transfers || []).map((t: any) => (
+                                        <div
+                                            key={t.id}
+                                            className="flex items-center justify-between gap-3 rounded-xl border border-stone-100 bg-stone-50 px-3.5 py-2.5 dark:border-stone-800 dark:bg-stone-800/50"
+                                        >
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <span
+                                                        className={`inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                                                            t.direction === 'bank_to_cash'
+                                                                ? 'bg-sky-100 text-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                                                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                                        }`}
+                                                    >
+                                                        {t.direction_label}
+                                                    </span>
+                                                    <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                                                        {t.recorded_at} • {t.user_name}
+                                                    </span>
+                                                </div>
+                                                <p className="mt-1 truncate text-xs font-semibold text-stone-800 dark:text-stone-200">
+                                                    {t.description}
+                                                </p>
+                                            </div>
+                                            <div className="flex items-center gap-2.5">
+                                                <span className="text-sm font-black whitespace-nowrap text-stone-900 dark:text-white">
+                                                    Rp {formatRp(t.amount)}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleDeleteCashTransfer(t.id)}
+                                                    className="cursor-pointer rounded-lg p-1.5 text-stone-400 transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                                                    title="Hapus mutasi transfer"
+                                                >
+                                                    <Trash2 className="h-4 w-4" />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                        </div>
+                    </div>
                 </div>
             )}
 

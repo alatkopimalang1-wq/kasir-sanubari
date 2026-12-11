@@ -6,6 +6,7 @@ use App\Models\Category;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\PosCashFlow;
+use App\Models\PosCashTransfer;
 use App\Models\PosHeldOrder;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -1251,6 +1252,182 @@ class PosController extends Controller
             'message' => 'Catatan kas berhasil dihapus.',
             'summary' => $summary,
             'cash_drawer' => $summary,
+        ]);
+    }
+
+    /**
+     * Financial Report: Total Cash Balance & Bank Account Balance (QRIS, Bank Transfer, Debit)
+     * across All Time, This Month, or Custom Month, including Cash Transfers (Bank <-> Cash).
+     */
+    public function financeReport(Request $request): JsonResponse
+    {
+        $period = $request->input('period', 'all');
+        $start = null;
+        $end = null;
+
+        if ($period === 'this_month') {
+            $start = Carbon::now()->startOfMonth();
+            $end = Carbon::now()->endOfMonth();
+            $periodTitle = 'Bulan Ini ('.$start->translatedFormat('F Y').')';
+        } elseif ($period === 'custom_month') {
+            $monthStr = $request->input('month', Carbon::now()->format('Y-m'));
+            $start = Carbon::parse($monthStr.'-01')->startOfMonth();
+            $end = Carbon::parse($monthStr.'-01')->endOfMonth();
+            $periodTitle = 'Bulan '.$start->translatedFormat('F Y');
+        } else {
+            $period = 'all';
+            $periodTitle = 'Semua Waktu';
+        }
+
+        $ordersQuery = Order::query()
+            ->posOnly()
+            ->where('payment_status', 'paid')
+            ->where('status', '!=', 'cancelled');
+
+        $cashFlowInQuery = PosCashFlow::query()->where('type', 'in');
+        $cashFlowOutQuery = PosCashFlow::query()->where('type', 'out');
+        $transfersQuery = PosCashTransfer::query();
+
+        if ($start && $end) {
+            $ordersQuery->whereBetween('created_at', [$start, $end]);
+            $cashFlowInQuery->whereBetween('recorded_at', [$start, $end]);
+            $cashFlowOutQuery->whereBetween('recorded_at', [$start, $end]);
+            $transfersQuery->whereBetween('recorded_at', [$start, $end]);
+        }
+
+        $cashOrdersQuery = (clone $ordersQuery)->whereIn('payment_method', ['cash', 'tunai']);
+        $qrisOrdersQuery = (clone $ordersQuery)->where('payment_method', 'qris');
+        $transferOrdersQuery = (clone $ordersQuery)->where('payment_method', 'bank_transfer');
+        $debitOrdersQuery = (clone $ordersQuery)->where('payment_method', 'debit');
+
+        $cashSales = (float) $cashOrdersQuery->sum('total_amount');
+        $cashCount = (clone $cashOrdersQuery)->count();
+
+        $qrisSales = (float) $qrisOrdersQuery->sum('total_amount');
+        $qrisCount = (clone $qrisOrdersQuery)->count();
+
+        $transferSales = (float) $transferOrdersQuery->sum('total_amount');
+        $transferCount = (clone $transferOrdersQuery)->count();
+
+        $debitSales = (float) $debitOrdersQuery->sum('total_amount');
+        $debitCount = (clone $debitOrdersQuery)->count();
+
+        $cashIn = (float) $cashFlowInQuery->sum('amount');
+        $cashOut = (float) $cashFlowOutQuery->sum('amount');
+
+        $bankToCash = (float) (clone $transfersQuery)->where('direction', 'bank_to_cash')->sum('amount');
+        $cashToBank = (float) (clone $transfersQuery)->where('direction', 'cash_to_bank')->sum('amount');
+
+        $nonCashSales = $qrisSales + $transferSales + $debitSales;
+        $saldoTunai = $cashSales + $cashIn - $cashOut + $bankToCash - $cashToBank;
+        $saldoRekening = $nonCashSales + $cashToBank - $bankToCash;
+        $totalSaldo = $saldoTunai + $saldoRekening;
+
+        $transfers = (clone $transfersQuery)
+            ->with('user')
+            ->latest('recorded_at')
+            ->latest('id')
+            ->get()
+            ->map(fn (PosCashTransfer $t) => [
+                'id' => $t->id,
+                'direction' => $t->direction,
+                'direction_label' => $t->direction_label,
+                'amount' => (float) $t->amount,
+                'description' => $t->description ?: $t->direction_label,
+                'recorded_date' => $t->recorded_at->format('Y-m-d'),
+                'recorded_at' => $t->recorded_at->format('d/m/Y H:i'),
+                'user_name' => $t->user?->name ?? 'Kasir',
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'period' => $period,
+            'period_title' => $periodTitle,
+            'summary' => [
+                'saldo_tunai' => $saldoTunai,
+                'saldo_rekening' => $saldoRekening,
+                'total_saldo' => $totalSaldo,
+                'cash_sales' => $cashSales,
+                'cash_count' => $cashCount,
+                'cash_in' => $cashIn,
+                'cash_out' => $cashOut,
+                'non_cash_sales' => $nonCashSales,
+                'qris_sales' => $qrisSales,
+                'qris_count' => $qrisCount,
+                'transfer_sales' => $transferSales,
+                'transfer_count' => $transferCount,
+                'debit_sales' => $debitSales,
+                'debit_count' => $debitCount,
+                'bank_to_cash' => $bankToCash,
+                'cash_to_bank' => $cashToBank,
+            ],
+            'transfers' => $transfers,
+        ]);
+    }
+
+    /**
+     * Store a Cash Transfer between Rekening (Bank) and Tunai (Cash).
+     */
+    public function storeCashTransfer(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'direction' => 'required|in:bank_to_cash,cash_to_bank',
+            'amount' => 'required|numeric|min:1',
+            'description' => 'nullable|string|max:255',
+            'date' => 'nullable|date',
+        ]);
+
+        $recordedAt = now();
+        if (! empty($validated['date'])) {
+            try {
+                $targetDate = Carbon::parse($validated['date']);
+                $recordedAt = $targetDate->isToday()
+                    ? now()
+                    : $targetDate->setTime(now()->hour, now()->minute, now()->second);
+            } catch (\Exception $e) {
+                $recordedAt = now();
+            }
+        }
+
+        $defaultDescription = $validated['direction'] === 'bank_to_cash'
+            ? 'Tarik tunai dari Rekening ke Kas Tunai'
+            : 'Setor tunai dari Kas Tunai ke Rekening';
+
+        $transfer = PosCashTransfer::create([
+            'user_id' => auth()->id(),
+            'direction' => $validated['direction'],
+            'amount' => $validated['amount'],
+            'description' => ! empty($validated['description']) ? trim($validated['description']) : $defaultDescription,
+            'recorded_at' => $recordedAt,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Transfer kas berhasil dicatat.',
+            'transfer' => [
+                'id' => $transfer->id,
+                'direction' => $transfer->direction,
+                'direction_label' => $transfer->direction_label,
+                'amount' => (float) $transfer->amount,
+                'description' => $transfer->description,
+                'recorded_date' => $transfer->recorded_at->format('Y-m-d'),
+                'recorded_at' => $transfer->recorded_at->format('d/m/Y H:i'),
+                'user_name' => auth()->user()?->name ?? 'Kasir',
+            ],
+        ]);
+    }
+
+    /**
+     * Delete a Cash Transfer entry.
+     */
+    public function destroyCashTransfer(int $id): JsonResponse
+    {
+        $transfer = PosCashTransfer::findOrFail($id);
+        $transfer->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Riwayat transfer kas berhasil dihapus.',
         ]);
     }
 
