@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\PosCashFlow;
 use App\Models\PosCashTransfer;
+use App\Models\PosFinanceExpense;
 use App\Models\PosHeldOrder;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -1287,12 +1288,14 @@ class PosController extends Controller
         $cashFlowInQuery = PosCashFlow::query()->where('type', 'in');
         $cashFlowOutQuery = PosCashFlow::query()->where('type', 'out');
         $transfersQuery = PosCashTransfer::query();
+        $financeExpensesQuery = PosFinanceExpense::query();
 
         if ($start && $end) {
             $ordersQuery->whereBetween('created_at', [$start, $end]);
             $cashFlowInQuery->whereBetween('recorded_at', [$start, $end]);
             $cashFlowOutQuery->whereBetween('recorded_at', [$start, $end]);
             $transfersQuery->whereBetween('recorded_at', [$start, $end]);
+            $financeExpensesQuery->whereBetween('recorded_at', [$start, $end]);
         }
 
         $cashOrdersQuery = (clone $ordersQuery)->whereIn('payment_method', ['cash', 'tunai']);
@@ -1318,10 +1321,41 @@ class PosController extends Controller
         $bankToCash = (float) (clone $transfersQuery)->where('direction', 'bank_to_cash')->sum('amount');
         $cashToBank = (float) (clone $transfersQuery)->where('direction', 'cash_to_bank')->sum('amount');
 
+        $financeExpenseCash = (float) (clone $financeExpensesQuery)->where('payment_source', 'cash')->sum('amount');
+        $financeExpenseBank = (float) (clone $financeExpensesQuery)->where('payment_source', 'bank')->sum('amount');
+        $financeExpenseTotal = $financeExpenseCash + $financeExpenseBank;
+
         $nonCashSales = $qrisSales + $transferSales + $debitSales;
-        $saldoTunai = $cashSales + $cashIn - $cashOut + $bankToCash - $cashToBank;
-        $saldoRekening = $nonCashSales + $cashToBank - $bankToCash;
+        $saldoTunai = $cashSales + $cashIn - $cashOut + $bankToCash - $cashToBank - $financeExpenseCash;
+        $saldoRekening = $nonCashSales + $cashToBank - $bankToCash - $financeExpenseBank;
         $totalSaldo = $saldoTunai + $saldoRekening;
+
+        // Also calculate all-time balances when viewing a filtered month so user knows exact available balance
+        if ($start && $end) {
+            $allOrders = Order::query()->posOnly()->where('payment_status', 'paid')->where('status', '!=', 'cancelled');
+            $allCashSales = (float) (clone $allOrders)->whereIn('payment_method', ['cash', 'tunai'])->sum('total_amount');
+            $allNonCashSales = (float) (clone $allOrders)->whereIn('payment_method', ['qris', 'bank_transfer', 'debit'])->sum('total_amount');
+            $allCashIn = (float) PosCashFlow::where('type', 'in')->sum('amount');
+            $allCashOut = (float) PosCashFlow::where('type', 'out')->sum('amount');
+            $allBankToCash = (float) PosCashTransfer::where('direction', 'bank_to_cash')->sum('amount');
+            $allCashToBank = (float) PosCashTransfer::where('direction', 'cash_to_bank')->sum('amount');
+            $allExpCash = (float) PosFinanceExpense::where('payment_source', 'cash')->sum('amount');
+            $allExpBank = (float) PosFinanceExpense::where('payment_source', 'bank')->sum('amount');
+
+            $allTimeSaldoTunai = $allCashSales + $allCashIn - $allCashOut + $allBankToCash - $allCashToBank - $allExpCash;
+            $allTimeSaldoRekening = $allNonCashSales + $allCashToBank - $allBankToCash - $allExpBank;
+            $allTimeBalances = [
+                'saldo_tunai' => $allTimeSaldoTunai,
+                'saldo_rekening' => $allTimeSaldoRekening,
+                'total_saldo' => $allTimeSaldoTunai + $allTimeSaldoRekening,
+            ];
+        } else {
+            $allTimeBalances = [
+                'saldo_tunai' => $saldoTunai,
+                'saldo_rekening' => $saldoRekening,
+                'total_saldo' => $totalSaldo,
+            ];
+        }
 
         $transfers = (clone $transfersQuery)
             ->with('user')
@@ -1337,6 +1371,24 @@ class PosController extends Controller
                 'recorded_date' => $t->recorded_at->format('Y-m-d'),
                 'recorded_at' => $t->recorded_at->format('d/m/Y H:i'),
                 'user_name' => $t->user?->name ?? 'Kasir',
+            ]);
+
+        $expenses = (clone $financeExpensesQuery)
+            ->with('user')
+            ->latest('recorded_at')
+            ->latest('id')
+            ->get()
+            ->map(fn (PosFinanceExpense $e) => [
+                'id' => $e->id,
+                'payment_source' => $e->payment_source,
+                'payment_source_label' => $e->payment_source_label,
+                'category' => $e->category,
+                'category_label' => $e->category_label,
+                'amount' => (float) $e->amount,
+                'description' => $e->description ?: $e->category_label,
+                'recorded_date' => $e->recorded_at->format('Y-m-d'),
+                'recorded_at' => $e->recorded_at->format('d/m/Y H:i'),
+                'user_name' => $e->user?->name ?? 'Kasir',
             ]);
 
         return response()->json([
@@ -1360,8 +1412,13 @@ class PosController extends Controller
                 'debit_count' => $debitCount,
                 'bank_to_cash' => $bankToCash,
                 'cash_to_bank' => $cashToBank,
+                'finance_expense_cash' => $financeExpenseCash,
+                'finance_expense_bank' => $financeExpenseBank,
+                'finance_expense_total' => $financeExpenseTotal,
             ],
+            'all_time_balances' => $allTimeBalances,
             'transfers' => $transfers,
+            'expenses' => $expenses,
         ]);
     }
 
@@ -1428,6 +1485,72 @@ class PosController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Riwayat transfer kas berhasil dihapus.',
+        ]);
+    }
+
+    /**
+     * Store a Financial Expense paid from All-Time Cash or Bank Balance (not daily register).
+     */
+    public function storeFinanceExpense(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'payment_source' => 'required|in:cash,bank',
+            'category' => 'required|string|max:50',
+            'amount' => 'required|numeric|min:1',
+            'description' => 'required|string|max:255',
+            'date' => 'nullable|date',
+        ]);
+
+        $recordedAt = now();
+        if (! empty($validated['date'])) {
+            try {
+                $targetDate = Carbon::parse($validated['date']);
+                $recordedAt = $targetDate->isToday()
+                    ? now()
+                    : $targetDate->setTime(now()->hour, now()->minute, now()->second);
+            } catch (\Exception $e) {
+                $recordedAt = now();
+            }
+        }
+
+        $expense = PosFinanceExpense::create([
+            'user_id' => auth()->id(),
+            'payment_source' => $validated['payment_source'],
+            'category' => $validated['category'],
+            'amount' => $validated['amount'],
+            'description' => trim($validated['description']),
+            'recorded_at' => $recordedAt,
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pengeluaran saldo kas berhasil dicatat.',
+            'expense' => [
+                'id' => $expense->id,
+                'payment_source' => $expense->payment_source,
+                'payment_source_label' => $expense->payment_source_label,
+                'category' => $expense->category,
+                'category_label' => $expense->category_label,
+                'amount' => (float) $expense->amount,
+                'description' => $expense->description,
+                'recorded_date' => $expense->recorded_at->format('Y-m-d'),
+                'recorded_at' => $expense->recorded_at->format('d/m/Y H:i'),
+                'user_name' => auth()->user()?->name ?? 'Kasir',
+            ],
+        ]);
+    }
+
+    /**
+     * Delete a Financial Expense entry.
+     */
+    public function destroyFinanceExpense(int $id): JsonResponse
+    {
+        $expense = PosFinanceExpense::findOrFail($id);
+        $expense->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Catatan pengeluaran saldo berhasil dihapus.',
         ]);
     }
 

@@ -3,6 +3,7 @@
 use App\Models\Order;
 use App\Models\PosCashFlow;
 use App\Models\PosCashTransfer;
+use App\Models\PosFinanceExpense;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
@@ -164,4 +165,56 @@ test('cash transfer between bank and cash adjusts balances accurately and can be
     expect((float) $report3['saldo_tunai'])->toBe(150000.0);
     expect((float) $report3['saldo_rekening'])->toBe(350000.0);
     expect((float) $report3['total_saldo'])->toBe(500000.0);
+});
+
+test('finance expenses deduct from all-time cash or bank balance without affecting daily cash drawer', function () {
+    $user = User::factory()->owner()->create();
+    $this->actingAs($user);
+
+    makePosOrder(['payment_method' => 'cash', 'total_amount' => 400000, 'subtotal' => 400000]);
+    makePosOrder(['payment_method' => 'qris', 'total_amount' => 600000, 'subtotal' => 600000]);
+
+    // 1. Expense paid by Tunai (cash): Rp 150.000
+    $expCashRes = $this->postJson('/pos/finance-expenses', [
+        'payment_source' => 'cash',
+        'category' => 'bahan_baku',
+        'amount' => 150000,
+        'description' => 'Beli green bean tunai',
+        'date' => now()->format('Y-m-d'),
+    ]);
+    $expCashRes->assertOk()->assertJsonPath('success', true);
+    $expCashId = $expCashRes->json('expense.id');
+
+    // 2. Expense paid by Rekening (bank): Rp 250.000
+    $expBankRes = $this->postJson('/pos/finance-expenses', [
+        'payment_source' => 'bank',
+        'category' => 'sewa_utilitas',
+        'amount' => 250000,
+        'description' => 'Bayar listrik via rekening',
+        'date' => now()->format('Y-m-d'),
+    ]);
+    $expBankRes->assertOk()->assertJsonPath('success', true);
+
+    // Check finance report balances
+    $report = $this->getJson('/pos/finance-report?period=all')->json('summary');
+    expect((float) $report['finance_expense_cash'])->toBe(150000.0);
+    expect((float) $report['finance_expense_bank'])->toBe(250000.0);
+    expect((float) $report['finance_expense_total'])->toBe(400000.0);
+    expect((float) $report['saldo_tunai'])->toBe(250000.0);
+    expect((float) $report['saldo_rekening'])->toBe(350000.0);
+    expect((float) $report['total_saldo'])->toBe(600000.0);
+
+    // Verify daily cash drawer (/pos/cash-flows) is NOT affected
+    $dailyDrawer = $this->getJson('/pos/cash-flows?period=daily')->json('summary');
+    expect((float) $dailyDrawer['total_out'])->toBe(0.0);
+    expect((float) $dailyDrawer['net_cash'])->toBe(400000.0);
+
+    // 3. Delete cash expense and verify balance reverts
+    $delRes = $this->deleteJson("/pos/finance-expenses/{$expCashId}");
+    $delRes->assertOk()->assertJsonPath('success', true);
+    expect(PosFinanceExpense::find($expCashId))->toBeNull();
+
+    $reportAfterDelete = $this->getJson('/pos/finance-report?period=all')->json('summary');
+    expect((float) $reportAfterDelete['saldo_tunai'])->toBe(400000.0);
+    expect((float) $reportAfterDelete['saldo_rekening'])->toBe(350000.0);
 });
