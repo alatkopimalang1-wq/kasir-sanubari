@@ -4708,20 +4708,6 @@ function PosContent({
                                 </span>
                             </button>
 
-                            {/* 4. Kas Masuk-Keluar */}
-                            <button
-                                type="button"
-                                onClick={() => navigateToTab('cash_flow')}
-                                className={`flex w-full cursor-pointer items-center gap-4 px-5 py-3.5 text-left text-sm font-semibold transition ${
-                                    activeTab === 'cash_flow'
-                                        ? 'bg-[#f0f2f5] font-bold text-stone-900 dark:bg-stone-800 dark:text-stone-100'
-                                        : 'text-stone-800 hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800/60'
-                                }`}
-                            >
-                                <Banknote className="h-5 w-5 shrink-0 stroke-[2.2] text-stone-800 dark:text-stone-300" />
-                                <span>Kas Masuk-Keluar</span>
-                            </button>
-
                             {/* 5. Laporan */}
                             <button
                                 type="button"
@@ -8531,12 +8517,12 @@ function PosContent({
                                                             type="button"
                                                             onClick={() =>
                                                                 navigateToTab(
-                                                                    'cash_flow',
+                                                                    'finance',
                                                                 )
                                                             }
                                                             className="ml-1 cursor-pointer text-[11px] font-bold text-brand-700 hover:underline dark:text-emerald-400"
                                                         >
-                                                            Kelola Kasir &rarr;
+                                                            Kelola Keuangan &rarr;
                                                         </button>
                                                     </div>
                                                 </div>
