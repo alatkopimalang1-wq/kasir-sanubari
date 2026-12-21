@@ -446,6 +446,7 @@ type PosActiveTab =
     | 'reports'
     | 'profit_loss'
     | 'finance'
+    | 'expenses'
     | 'settings';
 
 /**
@@ -2118,7 +2119,7 @@ function PosContent({
     };
 
     useEffect(() => {
-        if (activeTab === 'finance') {
+        if (activeTab === 'finance' || activeTab === 'expenses') {
             fetchFinanceReport(financePeriod, financeMonth);
         }
     }, [activeTab, financePeriod, financeMonth]);
@@ -4750,6 +4751,20 @@ function PosContent({
                             >
                                 <Landmark className="h-5 w-5 shrink-0 stroke-[2.2] text-sky-600 dark:text-sky-400" />
                                 <span>Laporan Keuangan</span>
+                            </button>
+
+                            {/* Pengeluaran (Menu Mandiri dari Saldo Tunai / Rekening) */}
+                            <button
+                                type="button"
+                                onClick={() => navigateToTab('expenses')}
+                                className={`flex w-full cursor-pointer items-center gap-4 px-5 py-3.5 text-left text-sm font-semibold transition ${
+                                    activeTab === 'expenses'
+                                        ? 'bg-[#f0f2f5] font-bold text-stone-900 dark:bg-stone-800 dark:text-stone-100'
+                                        : 'text-stone-800 hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800/60'
+                                }`}
+                            >
+                                <ArrowUpRight className="h-5 w-5 shrink-0 stroke-[2.2] text-rose-600 dark:text-rose-400" />
+                                <span>Pengeluaran</span>
                             </button>
 
                             {/* 6. Pengaturan */}
@@ -8517,12 +8532,12 @@ function PosContent({
                                                             type="button"
                                                             onClick={() =>
                                                                 navigateToTab(
-                                                                    'finance',
+                                                                    'expenses',
                                                                 )
                                                             }
                                                             className="ml-1 cursor-pointer text-[11px] font-bold text-brand-700 hover:underline dark:text-emerald-400"
                                                         >
-                                                            Kelola Keuangan &rarr;
+                                                            Catat Pengeluaran &rarr;
                                                         </button>
                                                     </div>
                                                 </div>
@@ -9180,6 +9195,125 @@ function PosContent({
                             </div>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {/* ========================================================================= */}
+            {/* VIEW 5C: MENU PENGELUARAN (SALDO TUNAI & REKENING SEMUA WAKTU)            */}
+            {/* ========================================================================= */}
+            {activeTab === 'expenses' && (
+                <div className="mx-auto w-full max-w-6xl min-w-0 flex-1 space-y-5 overflow-y-auto bg-[#f4f6f6] p-3.5 sm:space-y-6 sm:p-6 dark:bg-stone-950">
+                    {/* Header & Period Filter */}
+                    <div className="flex flex-col justify-between gap-4 border-b border-stone-200 pb-4 sm:flex-row sm:items-center dark:border-stone-800">
+                        <div>
+                            <h2 className="flex items-center gap-2 text-lg font-bold text-brand-950 dark:text-white">
+                                <ArrowUpRight className="h-5 w-5 text-rose-600 dark:text-rose-400" />
+                                <span>Pengeluaran Toko &amp; Operasional</span>
+                            </h2>
+                            <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-300">
+                                Catat pengeluaran dari Saldo Kas Semua Waktu (Tunai atau Rekening) — otomatis masuk ke Laporan Laba Rugi
+                            </p>
+                        </div>
+
+                        <div className="flex max-w-full flex-wrap items-center gap-2">
+                            <div className="scrollbar-none flex max-w-full items-center overflow-x-auto rounded-xl border border-stone-200 bg-white p-1 text-xs font-semibold shadow-2xs dark:border-stone-800 dark:bg-stone-900">
+                                <button
+                                    type="button"
+                                    onClick={() => setFinancePeriod('all')}
+                                    className={`shrink-0 cursor-pointer rounded-lg px-3 py-1.5 font-bold whitespace-nowrap transition ${
+                                        financePeriod === 'all'
+                                            ? 'bg-brand-700 text-white shadow-xs'
+                                            : 'text-stone-600 hover:text-brand-950 dark:text-stone-300 dark:hover:text-white'
+                                    }`}
+                                >
+                                    Semua Waktu
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setFinancePeriod('this_month')}
+                                    className={`shrink-0 cursor-pointer rounded-lg px-3 py-1.5 font-bold whitespace-nowrap transition ${
+                                        financePeriod === 'this_month'
+                                            ? 'bg-brand-700 text-white shadow-xs'
+                                            : 'text-stone-600 hover:text-brand-950 dark:text-stone-300 dark:hover:text-white'
+                                    }`}
+                                >
+                                    Bulan Ini
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setFinancePeriod('custom_month')}
+                                    className={`shrink-0 cursor-pointer rounded-lg px-3 py-1.5 font-bold whitespace-nowrap transition ${
+                                        financePeriod === 'custom_month'
+                                            ? 'bg-brand-700 text-white shadow-xs'
+                                            : 'text-stone-600 hover:text-brand-950 dark:text-stone-300 dark:hover:text-white'
+                                    }`}
+                                >
+                                    Custom Bulan
+                                </button>
+                            </div>
+
+                            {financePeriod === 'custom_month' && (
+                                <input
+                                    type="month"
+                                    value={financeMonth}
+                                    onChange={(e) => setFinanceMonth(e.target.value)}
+                                    className="rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-900 shadow-2xs outline-none focus:border-brand-600 dark:border-stone-700 dark:bg-stone-800 dark:text-white"
+                                />
+                            )}
+
+                            <button
+                                type="button"
+                                onClick={() => fetchFinanceReport(financePeriod, financeMonth)}
+                                disabled={isLoadingFinance}
+                                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-bold text-stone-700 shadow-2xs transition hover:bg-stone-50 disabled:opacity-60 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+                            >
+                                <RefreshCw className={`h-3.5 w-3.5 ${isLoadingFinance ? 'animate-spin' : ''}`} />
+                                <span>Refresh</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* 3 Summary Cards: Sisa Saldo Tunai, Sisa Saldo Rekening, Total Pengeluaran */}
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                        <div className="rounded-2xl border border-emerald-200 bg-white p-4 shadow-2xs dark:border-emerald-900/50 dark:bg-stone-900">
+                            <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-bold tracking-wider text-emerald-700 uppercase dark:text-emerald-400">
+                                    Sisa Saldo Tunai (Semua Waktu)
+                                </span>
+                                <Banknote className="h-4 w-4 text-emerald-600" />
+                            </div>
+                            <div className="mt-2 text-2xl font-black text-stone-900 dark:text-white">
+                                Rp {formatRp(financeData?.all_time_balances?.saldo_tunai ?? 0)}
+                            </div>
+                        </div>
+
+                        <div className="rounded-2xl border border-sky-200 bg-white p-4 shadow-2xs dark:border-sky-900/50 dark:bg-stone-900">
+                            <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-bold tracking-wider text-sky-700 uppercase dark:text-sky-400">
+                                    Sisa Saldo Rekening (Semua Waktu)
+                                </span>
+                                <Landmark className="h-4 w-4 text-sky-600" />
+                            </div>
+                            <div className="mt-2 text-2xl font-black text-stone-900 dark:text-white">
+                                Rp {formatRp(financeData?.all_time_balances?.saldo_rekening ?? 0)}
+                            </div>
+                        </div>
+
+                        <div className="rounded-2xl border border-rose-200 bg-white p-4 shadow-2xs dark:border-rose-900/50 dark:bg-stone-900">
+                            <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-bold tracking-wider text-rose-700 uppercase dark:text-rose-400">
+                                    Total Pengeluaran ({financeData?.period_title ?? 'Semua Waktu'})
+                                </span>
+                                <ArrowUpRight className="h-4 w-4 text-rose-600" />
+                            </div>
+                            <div className="mt-2 text-2xl font-black text-rose-600 dark:text-rose-400">
+                                Rp {formatRp(financeData?.summary?.finance_expense_total ?? 0)}
+                            </div>
+                            <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
+                                Tunai: Rp {formatRp(financeData?.summary?.finance_expense_cash ?? 0)} • Rekening: Rp {formatRp(financeData?.summary?.finance_expense_bank ?? 0)}
+                            </p>
+                        </div>
+                    </div>
 
                     {/* Menu Pengeluaran Saldo Kas Semua Waktu (Tunai / Rekening) */}
                     <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -9187,7 +9321,7 @@ function PosContent({
                         <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs lg:col-span-5 dark:border-stone-800 dark:bg-stone-900">
                             <h3 className="flex items-center gap-2 border-b border-stone-100 pb-3 text-sm font-bold text-stone-900 dark:border-stone-800 dark:text-white">
                                 <ArrowUpRight className="h-4 w-4 text-rose-600" />
-                                <span>Pengeluaran dari Saldo Kas</span>
+                                <span>Catat Pengeluaran Baru</span>
                             </h3>
                             <p className="mt-2 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[11px] font-medium text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
                                 Pengeluaran ini dipotong langsung dari <strong>Saldo Kas Semua Waktu</strong> (bukan dari laci penjualan harian).
@@ -9322,7 +9456,7 @@ function PosContent({
                             <div className="flex items-center justify-between border-b border-stone-100 pb-3 dark:border-stone-800">
                                 <div>
                                     <h3 className="text-sm font-bold text-stone-900 dark:text-white">
-                                        Riwayat Pengeluaran Saldo
+                                        Riwayat Pengeluaran
                                     </h3>
                                     <p className="text-[11px] text-stone-500 dark:text-stone-400">
                                         Total periode ini: <strong className="text-rose-600 dark:text-rose-400">Rp {formatRp(financeData?.summary?.finance_expense_total ?? 0)}</strong>
@@ -9333,10 +9467,10 @@ function PosContent({
                                 </span>
                             </div>
 
-                            <div className="mt-3 max-h-96 space-y-2.5 overflow-y-auto pr-1">
+                            <div className="mt-3 max-h-[28rem] space-y-2.5 overflow-y-auto pr-1">
                                 {(financeData?.expenses || []).length === 0 ? (
                                     <div className="py-10 text-center text-xs text-stone-400">
-                                        Belum ada pengeluaran saldo pada periode ini.
+                                        Belum ada pengeluaran pada periode ini.
                                     </div>
                                 ) : (
                                     (financeData?.expenses || []).map((exp: any) => (
