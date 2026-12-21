@@ -905,10 +905,23 @@ class PosController extends Controller
         $grossProfit = $netSales - $totalCogs;
         $grossMarginPct = $netSales > 0 ? round(($grossProfit / $netSales) * 100, 2) : 0.0;
 
-        // Cash Flow Expenses (Beban Kas Keluar)
-        $expenseQuery = PosCashFlow::where('type', 'out')
-            ->whereBetween('recorded_at', [$start, $end]);
-        $totalExpenses = (float) (clone $expenseQuery)->sum('amount');
+        // Cash Flow & Finance Expenses (Beban Kas Keluar + Pengeluaran Saldo Tunai/Rekening)
+        $cashFlowExpenses = PosCashFlow::where('type', 'out')
+            ->whereBetween('recorded_at', [$start, $end])
+            ->with('user')
+            ->latest('recorded_at')
+            ->get();
+
+        $financeExpenses = PosFinanceExpense::whereBetween('recorded_at', [$start, $end])
+            ->with('user')
+            ->latest('recorded_at')
+            ->get();
+
+        $expenseList = $cashFlowExpenses->concat($financeExpenses)
+            ->sortByDesc('recorded_at')
+            ->values();
+
+        $totalExpenses = (float) $expenseList->sum('amount');
 
         $expenseCategories = [
             'operasional' => 'Operasional Toko',
@@ -916,23 +929,34 @@ class PosController extends Controller
             'kebersihan' => 'Kebersihan & Perlengkapan',
             'transport' => 'Transport & Logistik',
             'gaji' => 'Upah & Gaji Kasir/Barista',
+            'sewa_utilitas' => 'Sewa, Listrik, Air & Internet',
+            'peralatan' => 'Peralatan & Perawatan',
             'lainnya' => 'Pengeluaran Lainnya',
         ];
 
-        $expenseList = (clone $expenseQuery)->with('user')->latest('recorded_at')->get();
+        $formatExpenseDesc = function ($r): string {
+            if ($r instanceof PosFinanceExpense) {
+                $prefix = '['.$r->payment_source_label.'] ';
+
+                return $prefix.($r->description ?: $r->category_label);
+            }
+
+            return $r->description ?: 'Pengeluaran Kas';
+        };
+
         $expenseBreakdown = [];
         foreach ($expenseList->groupBy('category') as $cat => $records) {
-            $catLabel = $expenseCategories[$cat] ?? ucfirst(str_replace('_', ' ', $cat));
+            $catLabel = $expenseCategories[$cat] ?? ucfirst(str_replace('_', ' ', (string) $cat));
             $expenseBreakdown[] = [
                 'category' => $cat,
                 'label' => $catLabel,
                 'count' => $records->count(),
                 'total' => (float) $records->sum('amount'),
                 'records' => $records->map(fn ($r) => [
-                    'id' => $r->id,
+                    'id' => ($r instanceof PosFinanceExpense ? 'fe-' : 'cf-').$r->id,
                     'category' => $r->category,
                     'category_label' => $catLabel,
-                    'description' => $r->description ?: 'Pengeluaran Kas',
+                    'description' => $formatExpenseDesc($r),
                     'amount' => (float) $r->amount,
                     'date' => $r->recorded_at->format('d/m/Y'),
                     'time' => $r->recorded_at->format('H:i'),
@@ -944,10 +968,10 @@ class PosController extends Controller
         }
 
         $allExpenses = $expenseList->map(fn ($r) => [
-            'id' => $r->id,
+            'id' => ($r instanceof PosFinanceExpense ? 'fe-' : 'cf-').$r->id,
             'category' => $r->category,
-            'category_label' => $expenseCategories[$r->category] ?? ucfirst(str_replace('_', ' ', $r->category)),
-            'description' => $r->description ?: 'Pengeluaran Kas',
+            'category_label' => $expenseCategories[$r->category] ?? ucfirst(str_replace('_', ' ', (string) $r->category)),
+            'description' => $formatExpenseDesc($r),
             'amount' => (float) $r->amount,
             'date' => $r->recorded_at->format('d/m/Y'),
             'time' => $r->recorded_at->format('H:i'),

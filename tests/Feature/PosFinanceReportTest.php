@@ -218,3 +218,36 @@ test('finance expenses deduct from all-time cash or bank balance without affecti
     expect((float) $reportAfterDelete['saldo_tunai'])->toBe(400000.0);
     expect((float) $reportAfterDelete['saldo_rekening'])->toBe(350000.0);
 });
+
+test('finance expenses are included in profit and loss report expenses and net profit calculation', function () {
+    $owner = User::factory()->owner()->create();
+    $this->actingAs($owner);
+
+    makePosOrder(['payment_method' => 'cash', 'total_amount' => 500000, 'subtotal' => 500000]);
+
+    PosFinanceExpense::create([
+        'user_id' => $owner->id,
+        'payment_source' => 'cash',
+        'category' => 'bahan_baku',
+        'amount' => 100000,
+        'description' => 'Beli susu UHT',
+        'recorded_at' => now(),
+    ]);
+
+    PosFinanceExpense::create([
+        'user_id' => $owner->id,
+        'payment_source' => 'bank',
+        'category' => 'sewa_utilitas',
+        'amount' => 150000,
+        'description' => 'Bayar internet',
+        'recorded_at' => now(),
+    ]);
+
+    $res = $this->getJson('/pos/profit-loss?period=this_month');
+    $res->assertOk()->assertJsonPath('success', true);
+
+    $pl = $res->json('profit_loss');
+    expect((float) $pl['summary']['total_expenses'])->toBe(250000.0);
+    expect((float) $pl['summary']['net_profit'])->toBe(250000.0);
+    expect(count($pl['expenses']))->toBe(2);
+});

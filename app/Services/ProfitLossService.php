@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Order;
 use App\Models\PosCashFlow;
+use App\Models\PosFinanceExpense;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
@@ -20,6 +21,8 @@ class ProfitLossService
         'kebersihan' => 'Kebersihan & Perlengkapan',
         'transport' => 'Transport & Logistik',
         'gaji' => 'Upah & Gaji Kasir/Barista',
+        'sewa_utilitas' => 'Sewa, Listrik, Air & Internet',
+        'peralatan' => 'Peralatan & Perawatan',
         'lainnya' => 'Pengeluaran Lainnya',
     ];
 
@@ -233,14 +236,29 @@ class ProfitLossService
             $allExpenses = [];
             $otherIncome = 0.0;
         } else {
-            $expenseQuery = PosCashFlow::where('type', 'out')
+            $cashFlowExpenses = PosCashFlow::where('type', 'out')
                 ->whereBetween('recorded_at', [$start, $end])
                 ->with('user')
-                ->latest('recorded_at');
+                ->latest('recorded_at')
+                ->get();
 
-            /** @var Collection<int, PosCashFlow> $expenseRecords */
-            $expenseRecords = $expenseQuery->get();
+            $financeExpenses = PosFinanceExpense::whereBetween('recorded_at', [$start, $end])
+                ->with('user')
+                ->latest('recorded_at')
+                ->get();
+
+            $expenseRecords = $cashFlowExpenses->concat($financeExpenses)
+                ->sortByDesc('recorded_at')
+                ->values();
             $totalExpenses = (float) $expenseRecords->sum('amount');
+
+            $formatExpenseDesc = function ($r): string {
+                if ($r instanceof PosFinanceExpense) {
+                    return '['.$r->payment_source_label.'] '.($r->description ?: $r->category_label);
+                }
+
+                return $r->description ?: 'Pengeluaran Kas';
+            };
 
             $expenseBreakdown = [];
             foreach ($expenseRecords->groupBy('category') as $cat => $records) {
@@ -252,11 +270,11 @@ class ProfitLossService
                     'count' => $records->count(),
                     'total' => $catSum,
                     'pct_of_total' => $totalExpenses > 0 ? round(($catSum / $totalExpenses) * 100, 1) : 0.0,
-                    'records' => $records->map(fn (PosCashFlow $r) => [
-                        'id' => $r->id,
+                    'records' => $records->map(fn ($r) => [
+                        'id' => ($r instanceof PosFinanceExpense ? 'fe-' : 'cf-').$r->id,
                         'category' => $r->category,
                         'category_label' => $catLabel,
-                        'description' => $r->description ?: 'Pengeluaran Kas',
+                        'description' => $formatExpenseDesc($r),
                         'amount' => (float) $r->amount,
                         'date' => $r->recorded_at->format('d/m/Y'),
                         'time' => $r->recorded_at->format('H:i'),
@@ -270,11 +288,11 @@ class ProfitLossService
             usort($expenseBreakdown, fn ($a, $b) => $b['total'] <=> $a['total']);
 
             // Flat list of all expenses
-            $allExpenses = $expenseRecords->map(fn (PosCashFlow $r) => [
-                'id' => $r->id,
+            $allExpenses = $expenseRecords->map(fn ($r) => [
+                'id' => ($r instanceof PosFinanceExpense ? 'fe-' : 'cf-').$r->id,
                 'category' => $r->category,
                 'category_label' => self::EXPENSE_CATEGORIES[$r->category] ?? ucfirst(str_replace('_', ' ', (string) $r->category)),
-                'description' => $r->description ?: 'Pengeluaran Kas',
+                'description' => $formatExpenseDesc($r),
                 'amount' => (float) $r->amount,
                 'date' => $r->recorded_at->format('d/m/Y'),
                 'date_key' => $r->recorded_at->format('Y-m-d'),
