@@ -76,6 +76,7 @@ import {
     Landmark,
     ArrowLeftRight,
     Lock,
+    EyeOff,
 } from 'lucide-react';
 import { useAppearance } from '@/hooks/use-appearance';
 import { getAutoMenuImage } from '@/lib/menu-image';
@@ -720,6 +721,9 @@ function PosContent({
     const [staffEmail, setStaffEmail] = useState('');
     const [staffPassword, setStaffPassword] = useState('');
     const [staffPasswordConfirm, setStaffPasswordConfirm] = useState('');
+    const [showStaffPassword, setShowStaffPassword] = useState(false);
+    const [showStaffPasswordConfirm, setShowStaffPasswordConfirm] =
+        useState(false);
     const [staffRole, setStaffRole] = useState<'kasir' | 'admin' | 'owner'>(
         'kasir',
     );
@@ -12046,19 +12050,50 @@ function PosContent({
                                                         *
                                                     </span>
                                                 </label>
-                                                <input
-                                                    type="password"
-                                                    required
-                                                    minLength={6}
-                                                    value={staffPassword}
-                                                    onChange={(e) =>
-                                                        setStaffPassword(
-                                                            e.target.value,
-                                                        )
-                                                    }
-                                                    placeholder="Min. 6 karakter"
-                                                    className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-stone-900 focus:border-brand-600 focus:bg-white focus:ring-1 focus:ring-brand-600 focus:outline-none dark:border-stone-700 dark:bg-stone-800 dark:text-white dark:focus:bg-stone-800"
-                                                />
+                                                <div className="relative">
+                                                    <input
+                                                        type={
+                                                            showStaffPassword
+                                                                ? 'text'
+                                                                : 'password'
+                                                        }
+                                                        required
+                                                        minLength={6}
+                                                        value={staffPassword}
+                                                        onChange={(e) =>
+                                                            setStaffPassword(
+                                                                e.target.value,
+                                                            )
+                                                        }
+                                                        placeholder="Min. 6 karakter"
+                                                        className="w-full rounded-xl border border-stone-200 bg-stone-50 py-2.5 pr-10 pl-3 text-stone-900 focus:border-brand-600 focus:bg-white focus:ring-1 focus:ring-brand-600 focus:outline-none dark:border-stone-700 dark:bg-stone-800 dark:text-white dark:focus:bg-stone-800"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setShowStaffPassword(
+                                                                (prev) => !prev,
+                                                            )
+                                                        }
+                                                        className="absolute inset-y-0 right-0 flex cursor-pointer items-center pr-3 text-stone-400 transition hover:text-stone-600 dark:hover:text-stone-200"
+                                                        title={
+                                                            showStaffPassword
+                                                                ? 'Sembunyikan password'
+                                                                : 'Lihat password'
+                                                        }
+                                                        aria-label={
+                                                            showStaffPassword
+                                                                ? 'Sembunyikan password'
+                                                                : 'Lihat password'
+                                                        }
+                                                    >
+                                                        {showStaffPassword ? (
+                                                            <EyeOff className="h-4 w-4" />
+                                                        ) : (
+                                                            <Eye className="h-4 w-4" />
+                                                        )}
+                                                    </button>
+                                                </div>
                                             </div>
                                             <div className="space-y-1">
                                                 <label className="font-semibold text-stone-700 dark:text-stone-300">
@@ -12067,19 +12102,52 @@ function PosContent({
                                                         *
                                                     </span>
                                                 </label>
-                                                <input
-                                                    type="password"
-                                                    required
-                                                    minLength={6}
-                                                    value={staffPasswordConfirm}
-                                                    onChange={(e) =>
-                                                        setStaffPasswordConfirm(
-                                                            e.target.value,
-                                                        )
-                                                    }
-                                                    placeholder="Ulangi password"
-                                                    className="w-full rounded-xl border border-stone-200 bg-stone-50 px-3 py-2.5 text-stone-900 focus:border-brand-600 focus:bg-white focus:ring-1 focus:ring-brand-600 focus:outline-none dark:border-stone-700 dark:bg-stone-800 dark:text-white dark:focus:bg-stone-800"
-                                                />
+                                                <div className="relative">
+                                                    <input
+                                                        type={
+                                                            showStaffPasswordConfirm
+                                                                ? 'text'
+                                                                : 'password'
+                                                        }
+                                                        required
+                                                        minLength={6}
+                                                        value={
+                                                            staffPasswordConfirm
+                                                        }
+                                                        onChange={(e) =>
+                                                            setStaffPasswordConfirm(
+                                                                e.target.value,
+                                                            )
+                                                        }
+                                                        placeholder="Ulangi password"
+                                                        className="w-full rounded-xl border border-stone-200 bg-stone-50 py-2.5 pr-10 pl-3 text-stone-900 focus:border-brand-600 focus:bg-white focus:ring-1 focus:ring-brand-600 focus:outline-none dark:border-stone-700 dark:bg-stone-800 dark:text-white dark:focus:bg-stone-800"
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setShowStaffPasswordConfirm(
+                                                                (prev) => !prev,
+                                                            )
+                                                        }
+                                                        className="absolute inset-y-0 right-0 flex cursor-pointer items-center pr-3 text-stone-400 transition hover:text-stone-600 dark:hover:text-stone-200"
+                                                        title={
+                                                            showStaffPasswordConfirm
+                                                                ? 'Sembunyikan konfirmasi password'
+                                                                : 'Lihat konfirmasi password'
+                                                        }
+                                                        aria-label={
+                                                            showStaffPasswordConfirm
+                                                                ? 'Sembunyikan konfirmasi password'
+                                                                : 'Lihat konfirmasi password'
+                                                        }
+                                                    >
+                                                        {showStaffPasswordConfirm ? (
+                                                            <EyeOff className="h-4 w-4" />
+                                                        ) : (
+                                                            <Eye className="h-4 w-4" />
+                                                        )}
+                                                    </button>
+                                                </div>
                                             </div>
                                         </div>
 
