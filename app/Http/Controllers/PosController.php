@@ -9,6 +9,7 @@ use App\Models\PosCashFlow;
 use App\Models\PosCashTransfer;
 use App\Models\PosFinanceExpense;
 use App\Models\PosHeldOrder;
+use App\Models\PosStoreClosing;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Setting;
@@ -1575,6 +1576,206 @@ class PosController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Catatan pengeluaran saldo berhasil dihapus.',
+        ]);
+    }
+
+    /**
+     * Compute daily store closing recap metrics for a given date (Y-m-d).
+     *
+     * @return array<string, mixed>
+     */
+    protected function calculateStoreClosingSummary(string $dateStr): array
+    {
+        $targetDate = Carbon::parse($dateStr);
+        $start = $targetDate->copy()->startOfDay();
+        $end = $targetDate->copy()->endOfDay();
+
+        $ordersQuery = Order::query()
+            ->posOnly()
+            ->where('payment_status', 'paid')
+            ->where('status', '!=', 'cancelled')
+            ->whereBetween('created_at', [$start, $end]);
+
+        $totalSales = (float) (clone $ordersQuery)->sum('total_amount');
+        $totalTransactions = (clone $ordersQuery)->count();
+
+        $cashOrdersQuery = (clone $ordersQuery)->whereIn('payment_method', ['cash', 'tunai']);
+        $qrisOrdersQuery = (clone $ordersQuery)->where('payment_method', 'qris');
+        $debitOrdersQuery = (clone $ordersQuery)->where('payment_method', 'debit');
+        $transferOrdersQuery = (clone $ordersQuery)->where('payment_method', 'bank_transfer');
+
+        $cashSales = (float) $cashOrdersQuery->sum('total_amount');
+        $cashCount = (clone $cashOrdersQuery)->count();
+
+        $qrisSales = (float) $qrisOrdersQuery->sum('total_amount');
+        $qrisCount = (clone $qrisOrdersQuery)->count();
+
+        $debitSales = (float) $debitOrdersQuery->sum('total_amount');
+        $debitCount = (clone $debitOrdersQuery)->count();
+
+        $bankTransferSales = (float) $transferOrdersQuery->sum('total_amount');
+        $bankTransferCount = (clone $transferOrdersQuery)->count();
+
+        $nonCashSales = $qrisSales + $debitSales + $bankTransferSales;
+        $nonCashCount = $qrisCount + $debitCount + $bankTransferCount;
+
+        $cashInDrawer = (float) PosCashFlow::where('type', 'in')
+            ->whereBetween('recorded_at', [$start, $end])
+            ->sum('amount');
+
+        $cashFlowOut = (float) PosCashFlow::where('type', 'out')
+            ->whereBetween('recorded_at', [$start, $end])
+            ->sum('amount');
+
+        $cashFinanceExpense = (float) PosFinanceExpense::where('payment_source', 'cash')
+            ->whereBetween('recorded_at', [$start, $end])
+            ->sum('amount');
+
+        $bankExpense = (float) PosFinanceExpense::where('payment_source', 'bank')
+            ->whereBetween('recorded_at', [$start, $end])
+            ->sum('amount');
+
+        $cashOutDrawer = $cashFlowOut + $cashFinanceExpense;
+        $totalKasKeluar = $cashOutDrawer + $bankExpense;
+        $netNonCash = $nonCashSales - $bankExpense;
+        $expectedCash = $cashSales + $cashInDrawer - $cashOutDrawer;
+
+        return [
+            'date' => $targetDate->format('Y-m-d'),
+            'date_label' => $targetDate->translatedFormat('d F Y'),
+            'total_transactions' => $totalTransactions,
+            'total_sales' => $totalSales,
+            'cash_sales' => $cashSales,
+            'cash_count' => $cashCount,
+            'non_cash_sales' => $nonCashSales,
+            'non_cash_count' => $nonCashCount,
+            'net_non_cash' => $netNonCash,
+            'qris_sales' => $qrisSales,
+            'qris_count' => $qrisCount,
+            'debit_sales' => $debitSales,
+            'debit_count' => $debitCount,
+            'bank_transfer_sales' => $bankTransferSales,
+            'bank_transfer_count' => $bankTransferCount,
+            'cash_in_drawer' => $cashInDrawer,
+            'cash_out_drawer' => $cashOutDrawer,
+            'bank_expense' => $bankExpense,
+            'total_kas_keluar' => $totalKasKeluar,
+            'expected_cash' => $expectedCash,
+        ];
+    }
+
+    /**
+     * Get Store Closing (Tutup Toko) daily recap and saved history.
+     */
+    public function getStoreClosing(Request $request): JsonResponse
+    {
+        $dateStr = $request->input('date', now()->format('Y-m-d'));
+        $summary = $this->calculateStoreClosingSummary($dateStr);
+
+        $history = PosStoreClosing::with('user')
+            ->latest('closed_at')
+            ->latest('id')
+            ->take(20)
+            ->get()
+            ->map(fn (PosStoreClosing $c) => [
+                'id' => $c->id,
+                'closing_date' => $c->closing_date->format('Y-m-d'),
+                'closing_date_formatted' => $c->closing_date->format('d/m/Y'),
+                'closed_at_formatted' => $c->closed_at->format('d/m/Y H:i'),
+                'user_name' => $c->user?->name ?? 'Kasir',
+                'total_transactions' => (int) $c->total_transactions,
+                'total_sales' => (float) $c->total_sales,
+                'cash_sales' => (float) $c->cash_sales,
+                'non_cash_sales' => (float) $c->non_cash_sales,
+                'cash_out_drawer' => (float) $c->cash_out_drawer,
+                'bank_expense' => (float) $c->bank_expense,
+                'expected_cash' => (float) $c->expected_cash,
+                'actual_cash' => (float) $c->actual_cash,
+                'cash_variance' => (float) $c->cash_variance,
+                'actual_non_cash' => (float) $c->actual_non_cash,
+                'non_cash_variance' => (float) $c->non_cash_variance,
+                'notes' => $c->notes,
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'summary' => $summary,
+            'history' => $history,
+        ]);
+    }
+
+    /**
+     * Save Store Closing (Tutup Toko) daily recap record.
+     */
+    public function storeStoreClosing(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'date' => 'required|date',
+            'actual_cash' => 'required|numeric|min:0',
+            'actual_non_cash' => 'required|numeric|min:0',
+            'notes' => 'nullable|string|max:500',
+        ]);
+
+        $summary = $this->calculateStoreClosingSummary($validated['date']);
+        $actualCash = (float) $validated['actual_cash'];
+        $actualNonCash = (float) $validated['actual_non_cash'];
+        $cashVariance = $actualCash - (float) $summary['expected_cash'];
+        $nonCashVariance = $actualNonCash - (float) $summary['non_cash_sales'];
+
+        $closing = PosStoreClosing::create([
+            'user_id' => auth()->id(),
+            'closing_date' => $summary['date'],
+            'total_transactions' => $summary['total_transactions'],
+            'total_sales' => $summary['total_sales'],
+            'cash_sales' => $summary['cash_sales'],
+            'non_cash_sales' => $summary['non_cash_sales'],
+            'qris_sales' => $summary['qris_sales'],
+            'debit_sales' => $summary['debit_sales'],
+            'bank_transfer_sales' => $summary['bank_transfer_sales'],
+            'cash_out_drawer' => $summary['cash_out_drawer'],
+            'bank_expense' => $summary['bank_expense'],
+            'expected_cash' => $summary['expected_cash'],
+            'actual_cash' => $actualCash,
+            'cash_variance' => $cashVariance,
+            'actual_non_cash' => $actualNonCash,
+            'non_cash_variance' => $nonCashVariance,
+            'notes' => ! empty($validated['notes']) ? trim($validated['notes']) : null,
+            'closed_at' => now(),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Rekap tutup toko berhasil disimpan.',
+            'closing' => [
+                'id' => $closing->id,
+                'closing_date' => $closing->closing_date->format('Y-m-d'),
+                'closing_date_formatted' => $closing->closing_date->format('d/m/Y'),
+                'closed_at_formatted' => $closing->closed_at->format('d/m/Y H:i'),
+                'user_name' => auth()->user()?->name ?? 'Kasir',
+                'total_transactions' => (int) $closing->total_transactions,
+                'total_sales' => (float) $closing->total_sales,
+                'expected_cash' => (float) $closing->expected_cash,
+                'actual_cash' => (float) $closing->actual_cash,
+                'cash_variance' => (float) $closing->cash_variance,
+                'non_cash_sales' => (float) $closing->non_cash_sales,
+                'actual_non_cash' => (float) $closing->actual_non_cash,
+                'non_cash_variance' => (float) $closing->non_cash_variance,
+                'notes' => $closing->notes,
+            ],
+        ]);
+    }
+
+    /**
+     * Delete a Store Closing history entry.
+     */
+    public function destroyStoreClosing(int $id): JsonResponse
+    {
+        $closing = PosStoreClosing::findOrFail($id);
+        $closing->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Riwayat rekap tutup toko berhasil dihapus.',
         ]);
     }
 

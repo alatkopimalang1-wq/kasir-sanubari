@@ -75,6 +75,7 @@ import {
     LayoutDashboard,
     Landmark,
     ArrowLeftRight,
+    Lock,
 } from 'lucide-react';
 import { useAppearance } from '@/hooks/use-appearance';
 import { getAutoMenuImage } from '@/lib/menu-image';
@@ -448,6 +449,7 @@ type PosActiveTab =
     | 'finance'
     | 'expenses'
     | 'transfers'
+    | 'store_closing'
     | 'settings';
 
 /**
@@ -1544,6 +1546,17 @@ function PosContent({
     );
     const [isSavingFinanceExpense, setIsSavingFinanceExpense] = useState(false);
 
+    // --- STORE CLOSING STATE (TUTUP TOKO) ---
+    const [closingDate, setClosingDate] = useState<string>(() =>
+        getLocalDateString(),
+    );
+    const [closingData, setClosingData] = useState<any>(null);
+    const [isLoadingClosing, setIsLoadingClosing] = useState(false);
+    const [isSavingClosing, setIsSavingClosing] = useState(false);
+    const [actualCashInput, setActualCashInput] = useState<string>('');
+    const [actualNonCashInput, setActualNonCashInput] = useState<string>('');
+    const [closingNotes, setClosingNotes] = useState<string>('');
+
     // --- INVENTORY VIEW STATE ---
     const [inventorySearch, setInventorySearch] = useState('');
     const [inventoryFilter, setInventoryFilter] = useState<
@@ -2278,6 +2291,174 @@ function PosContent({
         } catch (err: any) {
             showToast(err?.message || 'Gagal menghapus catatan pengeluaran');
         }
+    };
+
+    // Fetch Store Closing (Tutup Toko)
+    const fetchStoreClosing = async (date = closingDate) => {
+        setIsLoadingClosing(true);
+        try {
+            const params = new URLSearchParams();
+            params.set('date', date);
+            const res = await fetch(`/pos/store-closing?${params.toString()}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            setClosingData(data);
+        } catch (err) {
+            console.error('Failed to load store closing:', err);
+            showToast('Gagal memuat rekap tutup toko');
+        } finally {
+            setIsLoadingClosing(false);
+        }
+    };
+
+    useEffect(() => {
+        if (activeTab === 'store_closing') {
+            fetchStoreClosing(closingDate);
+        }
+    }, [activeTab, closingDate]);
+
+    const handleSaveStoreClosing = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const actualCash = Number(actualCashInput);
+        const actualNonCash = Number(actualNonCashInput);
+        if (
+            actualCashInput === '' ||
+            Number.isNaN(actualCash) ||
+            actualCash < 0
+        ) {
+            showToast('Masukkan nominal uang tunai fisik di laci');
+            return;
+        }
+        if (
+            actualNonCashInput === '' ||
+            Number.isNaN(actualNonCash) ||
+            actualNonCash < 0
+        ) {
+            showToast('Masukkan nominal penjualan non-tunai aktual');
+            return;
+        }
+        setIsSavingClosing(true);
+        try {
+            const csrfToken =
+                (
+                    document.querySelector(
+                        'meta[name="csrf-token"]',
+                    ) as HTMLMetaElement
+                )?.content || '';
+            const res = await fetch('/pos/store-closing', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+                body: JSON.stringify({
+                    date: closingDate,
+                    actual_cash: actualCash,
+                    actual_non_cash: actualNonCash,
+                    notes: closingNotes.trim() || null,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                throw new Error(
+                    data.message || 'Gagal menyimpan rekap tutup toko',
+                );
+            }
+            showToast('Rekap tutup toko berhasil disimpan');
+            setActualCashInput('');
+            setActualNonCashInput('');
+            setClosingNotes('');
+            fetchStoreClosing(closingDate);
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menyimpan rekap tutup toko');
+        } finally {
+            setIsSavingClosing(false);
+        }
+    };
+
+    const handleDeleteStoreClosing = async (id: number) => {
+        if (!confirm('Hapus riwayat rekap tutup toko ini?')) return;
+        try {
+            const csrfToken =
+                (
+                    document.querySelector(
+                        'meta[name="csrf-token"]',
+                    ) as HTMLMetaElement
+                )?.content || '';
+            const res = await fetch(`/pos/store-closing/${id}`, {
+                method: 'DELETE',
+                headers: {
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                throw new Error(
+                    data.message || 'Gagal menghapus riwayat tutup toko',
+                );
+            }
+            showToast('Riwayat rekap tutup toko berhasil dihapus');
+            fetchStoreClosing(closingDate);
+        } catch (err: any) {
+            showToast(err?.message || 'Gagal menghapus riwayat tutup toko');
+        }
+    };
+
+    const handlePrintStoreClosing = () => {
+        const s = closingData?.summary;
+        if (!s) {
+            showToast('Data rekap tutup toko belum dimuat');
+            return;
+        }
+        const reportPayload: SalesReportData = {
+            store_name: printerSettings.store_name || 'Sanubari Roastery',
+            period_title: `Tutup Toko (${s.date_label || closingDate})`,
+            generated_at: new Date().toLocaleString('id-ID'),
+            cashier_name: cashier.name,
+            total_revenue: Number(s.total_sales || 0),
+            total_transactions: Number(s.total_transactions || 0),
+            average_order:
+                Number(s.total_transactions || 0) > 0
+                    ? Math.round(
+                          Number(s.total_sales || 0) /
+                              Number(s.total_transactions || 1),
+                      )
+                    : 0,
+            total_refunds: 0,
+            refund_count: 0,
+            payment_breakdown: [
+                {
+                    label: 'Tunai (Cash)',
+                    count: Number(s.cash_count || 0),
+                    total: Number(s.cash_sales || 0),
+                },
+                {
+                    label: 'QRIS',
+                    count: Number(s.qris_count || 0),
+                    total: Number(s.qris_sales || 0),
+                },
+                {
+                    label: 'Kartu Debit / EDC',
+                    count: Number(s.debit_count || 0),
+                    total: Number(s.debit_sales || 0),
+                },
+                {
+                    label: 'Transfer Bank',
+                    count: Number(s.bank_transfer_count || 0),
+                    total: Number(s.bank_transfer_sales || 0),
+                },
+            ],
+            cash_drawer: {
+                cash_sales: Number(s.cash_sales || 0),
+                cash_in: Number(s.cash_in_drawer || 0),
+                cash_out: Number(s.cash_out_drawer || 0),
+                net_cash: Number(s.expected_cash || 0),
+            },
+            top_products: [],
+        };
+        printSalesReportThermalWeb(reportPayload, printerSettings);
     };
 
     const handleExportProfitLossExcel = () => {
@@ -4784,6 +4965,20 @@ function PosContent({
                             >
                                 <ArrowLeftRight className="h-5 w-5 shrink-0 stroke-[2.2] text-amber-600 dark:text-amber-400" />
                                 <span>Transfer Rekening</span>
+                            </button>
+
+                            {/* Tutup Toko (Rekap Penjualan Harian) */}
+                            <button
+                                type="button"
+                                onClick={() => navigateToTab('store_closing')}
+                                className={`flex w-full cursor-pointer items-center gap-4 px-5 py-3.5 text-left text-sm font-semibold transition ${
+                                    activeTab === 'store_closing'
+                                        ? 'bg-[#f0f2f5] font-bold text-stone-900 dark:bg-stone-800 dark:text-stone-100'
+                                        : 'text-stone-800 hover:bg-stone-50 dark:text-stone-200 dark:hover:bg-stone-800/60'
+                                }`}
+                            >
+                                <Lock className="h-5 w-5 shrink-0 stroke-[2.2] text-emerald-700 dark:text-emerald-400" />
+                                <span>Tutup Toko</span>
                             </button>
 
                             {/* 6. Pengaturan */}
@@ -9368,6 +9563,7 @@ function PosContent({
                 </div>
             )}
 
+
             {/* ========================================================================= */}
             {/* VIEW 5D: MENU TRANSFER REKENING (MUTASI REKENING <-> TUNAI)               */}
             {/* ========================================================================= */}
@@ -9664,6 +9860,415 @@ function PosContent({
                                 )}
                             </div>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ========================================================================= */}
+            {/* VIEW 5E: TUTUP TOKO (REKAP PENJUALAN HARIAN & SETORAN LACI)               */}
+            {/* ========================================================================= */}
+            {activeTab === 'store_closing' && (
+                <div className="mx-auto w-full max-w-6xl min-w-0 flex-1 space-y-5 overflow-y-auto bg-[#f4f6f6] p-3.5 sm:space-y-6 sm:p-6 dark:bg-stone-950">
+                    {/* Header */}
+                    <div className="flex flex-col justify-between gap-4 border-b border-stone-200 pb-4 sm:flex-row sm:items-center dark:border-stone-800">
+                        <div>
+                            <h2 className="flex items-center gap-2 text-lg font-bold text-brand-950 dark:text-white">
+                                <Lock className="h-5 w-5 text-stone-700 dark:text-stone-300" />
+                                <span>Tutup Toko (Rekap Penjualan Harian)</span>
+                            </h2>
+                            <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-300">
+                                Rekap omzet harian, rincian metode pembayaran, kas keluar, serta pencatatan fisik uang laci kasir.
+                            </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                            <input
+                                type="date"
+                                value={closingDate}
+                                onChange={(e) => setClosingDate(e.target.value)}
+                                className="rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-900 shadow-2xs outline-none focus:border-brand-600 dark:border-stone-700 dark:bg-stone-800 dark:text-white"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => fetchStoreClosing(closingDate)}
+                                disabled={isLoadingClosing}
+                                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-1.5 text-xs font-bold text-stone-700 shadow-2xs transition hover:bg-stone-50 disabled:opacity-60 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+                            >
+                                <RefreshCw className={`h-3.5 w-3.5 ${isLoadingClosing ? 'animate-spin' : ''}`} />
+                                <span>Muat Ulang</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handlePrintStoreClosing}
+                                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-1.5 text-xs font-bold text-stone-700 shadow-2xs transition hover:bg-stone-50 dark:border-stone-700 dark:bg-stone-800 dark:text-stone-200"
+                            >
+                                <Printer className="h-3.5 w-3.5" />
+                                <span>Cetak Struk Rekap</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* 5 Summary Stat Cards */}
+                    <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-5">
+                        {/* 1. Total Omzet Penjualan */}
+                        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs dark:border-stone-800 dark:bg-stone-900">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-stone-600 dark:text-stone-300">
+                                    Total Omzet Penjualan
+                                </span>
+                                <DollarSign className="h-4 w-4 text-emerald-600" />
+                            </div>
+                            <div className="mt-2.5 text-xl font-black tracking-tight text-stone-900 dark:text-white">
+                                Rp {formatRp(closingData?.summary?.total_sales ?? 0)}
+                            </div>
+                            <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
+                                {closingData?.summary?.total_transactions ?? 0} transaksi selesai
+                            </p>
+                        </div>
+
+                        {/* 2. Penjualan Tunai */}
+                        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs dark:border-stone-800 dark:bg-stone-900">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-stone-600 dark:text-stone-300">
+                                    Penjualan Tunai
+                                </span>
+                                <Banknote className="h-4 w-4 text-amber-600" />
+                            </div>
+                            <div className="mt-2.5 text-xl font-black tracking-tight text-stone-900 dark:text-white">
+                                Rp {formatRp(closingData?.summary?.cash_sales ?? 0)}
+                            </div>
+                            <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
+                                Uang tunai dari penjualan POS
+                            </p>
+                        </div>
+
+                        {/* 3. Penjualan Non-Tunai */}
+                        <div className="rounded-2xl border border-sky-300 bg-sky-50/70 p-4 shadow-2xs dark:border-sky-800 dark:bg-sky-950/30">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-sky-800 dark:text-sky-300">
+                                    Penjualan Non-Tunai
+                                </span>
+                                <CreditCard className="h-4 w-4 text-sky-600" />
+                            </div>
+                            <div className="mt-2.5 text-xl font-black tracking-tight text-sky-900 dark:text-sky-200">
+                                Rp {formatRp(closingData?.summary?.non_cash_sales ?? 0)}
+                            </div>
+                            <p className="mt-1 text-[11px] text-sky-700 dark:text-sky-400">
+                                {closingData?.summary?.non_cash_count ?? 0} trx (QRIS/Debit/TF) • Bersih: Rp {formatRp(closingData?.summary?.net_non_cash ?? 0)}
+                            </p>
+                        </div>
+
+                        {/* 4. Kas Keluar (Laci / Rek) */}
+                        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs dark:border-stone-800 dark:bg-stone-900">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-stone-600 dark:text-stone-300">
+                                    Kas Keluar (Laci / Rek)
+                                </span>
+                                <Wallet className="h-4 w-4 text-rose-600" />
+                            </div>
+                            <div className="mt-2.5 text-xl font-black tracking-tight text-rose-600 dark:text-rose-400">
+                                - Rp {formatRp(closingData?.summary?.total_kas_keluar ?? 0)}
+                            </div>
+                            <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
+                                Laci: Rp {formatRp(closingData?.summary?.cash_out_drawer ?? 0)} • Rek: Rp {formatRp(closingData?.summary?.bank_expense ?? 0)}
+                            </p>
+                        </div>
+
+                        {/* 5. Estimasi Kas di Laci */}
+                        <div className="rounded-2xl border border-emerald-300 bg-emerald-50/70 p-4 shadow-2xs dark:border-emerald-800 dark:bg-emerald-950/30">
+                            <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                                    Estimasi Kas di Laci
+                                </span>
+                                <Wallet className="h-4 w-4 text-emerald-700" />
+                            </div>
+                            <div className="mt-2.5 text-xl font-black tracking-tight text-emerald-900 dark:text-emerald-200">
+                                Rp {formatRp(closingData?.summary?.expected_cash ?? 0)}
+                            </div>
+                            <p className="mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                                Target uang fisik di laci kasir
+                            </p>
+                        </div>
+                    </div>
+
+                    {/* 2 Columns: Rincian per Metode Pembayaran & Konfirmasi Tutup Toko */}
+                    <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                        {/* Left: Rincian per Metode Pembayaran */}
+                        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs dark:border-stone-800 dark:bg-stone-900">
+                            <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900 dark:text-white">
+                                <CreditCard className="h-4 w-4 text-stone-700 dark:text-stone-300" />
+                                <span>Rincian per Metode Pembayaran</span>
+                            </h3>
+                            <div className="mt-4 space-y-2.5 text-xs">
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3.5 py-3 dark:bg-stone-800/60">
+                                    <span className="font-bold text-stone-800 dark:text-stone-200">
+                                        Tunai (Cash){' '}
+                                        <span className="font-normal text-stone-500">
+                                            ({closingData?.summary?.cash_count ?? 0} transaksi)
+                                        </span>
+                                    </span>
+                                    <span className="font-black text-stone-900 dark:text-white">
+                                        Rp {formatRp(closingData?.summary?.cash_sales ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3.5 py-3 dark:bg-stone-800/60">
+                                    <span className="font-bold text-stone-800 dark:text-stone-200">
+                                        QRIS{' '}
+                                        <span className="font-normal text-stone-500">
+                                            ({closingData?.summary?.qris_count ?? 0} transaksi)
+                                        </span>
+                                    </span>
+                                    <span className="font-black text-stone-900 dark:text-white">
+                                        Rp {formatRp(closingData?.summary?.qris_sales ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3.5 py-3 dark:bg-stone-800/60">
+                                    <span className="font-bold text-stone-800 dark:text-stone-200">
+                                        Kartu Debit / EDC{' '}
+                                        <span className="font-normal text-stone-500">
+                                            ({closingData?.summary?.debit_count ?? 0} transaksi)
+                                        </span>
+                                    </span>
+                                    <span className="font-black text-stone-900 dark:text-white">
+                                        Rp {formatRp(closingData?.summary?.debit_sales ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl bg-stone-50 px-3.5 py-3 dark:bg-stone-800/60">
+                                    <span className="font-bold text-stone-800 dark:text-stone-200">
+                                        Transfer Bank{' '}
+                                        <span className="font-normal text-stone-500">
+                                            ({closingData?.summary?.bank_transfer_count ?? 0} transaksi)
+                                        </span>
+                                    </span>
+                                    <span className="font-black text-stone-900 dark:text-white">
+                                        Rp {formatRp(closingData?.summary?.bank_transfer_sales ?? 0)}
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-3 dark:border-sky-800 dark:bg-sky-950/30">
+                                    <span className="font-bold text-sky-900 dark:text-sky-200">
+                                        Total Penjualan Non-Tunai ({closingData?.summary?.non_cash_count ?? 0} trx)
+                                    </span>
+                                    <span className="font-black text-sky-900 dark:text-sky-200">
+                                        Rp {formatRp(closingData?.summary?.non_cash_sales ?? 0)}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Right: Konfirmasi Tutup Toko & Setoran Laci */}
+                        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs dark:border-stone-800 dark:bg-stone-900">
+                            <h3 className="text-sm font-bold text-stone-900 dark:text-white">
+                                Konfirmasi Tutup Toko &amp; Setoran Laci
+                            </h3>
+
+                            <form onSubmit={handleSaveStoreClosing} className="mt-4 space-y-4">
+                                {/* Input 1: Uang Tunai Fisik di Laci */}
+                                <div>
+                                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                                        <label className="text-xs font-bold text-stone-700 dark:text-stone-300">
+                                            Uang Tunai Fisik di Laci (Rp)
+                                        </label>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setActualCashInput(
+                                                    String(
+                                                        Math.max(
+                                                            0,
+                                                            Number(
+                                                                closingData?.summary?.expected_cash ?? 0,
+                                                            ),
+                                                        ),
+                                                    ),
+                                                )
+                                            }
+                                            className="cursor-pointer text-[11px] font-bold text-emerald-700 hover:underline dark:text-emerald-400"
+                                        >
+                                            Samakan Sistem (Rp {formatRp(closingData?.summary?.expected_cash ?? 0)})
+                                        </button>
+                                    </div>
+                                    <input
+                                        type="number"
+                                        min={0}
+                                        required
+                                        placeholder="Masukkan total uang fisik di laci kasir"
+                                        value={actualCashInput}
+                                        onChange={(e) => setActualCashInput(e.target.value)}
+                                        className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm font-bold text-stone-900 outline-none focus:border-brand-600 dark:border-stone-700 dark:bg-stone-800 dark:text-white"
+                                    />
+                                    {actualCashInput !== '' && (
+                                        <div className="mt-1 text-[11px] font-semibold">
+                                            {(() => {
+                                                const diff =
+                                                    Number(actualCashInput) -
+                                                    Number(closingData?.summary?.expected_cash ?? 0);
+                                                if (diff === 0) {
+                                                    return <span className="text-emerald-600 dark:text-emerald-400">✓ Selisih Tunai: Rp 0 (Sesuai Sistem)</span>;
+                                                }
+                                                return (
+                                                    <span className={diff > 0 ? 'text-sky-600 dark:text-sky-400' : 'text-rose-600 dark:text-rose-400'}>
+                                                        Selisih Tunai: {diff > 0 ? '+' : '-'} Rp {formatRp(Math.abs(diff))}
+                                                    </span>
+                                                );
+                                            })()}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Input 2: Penjualan Non-Tunai Aktual */}
+                                <div>
+                                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                                        <label className="text-xs font-bold text-stone-700 dark:text-stone-300">
+                                            Penjualan Non-Tunai Aktual (QRIS/Debit/TF) (Rp)
+                                        </label>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setActualNonCashInput(
+                                                    String(
+                                                        Math.max(
+                                                            0,
+                                                            Number(
+                                                                closingData?.summary?.non_cash_sales ?? 0,
+                                                            ),
+                                                        ),
+                                                    ),
+                                                )
+                                            }
+                                            className="cursor-pointer text-[11px] font-bold text-sky-700 hover:underline dark:text-sky-400"
+                                        >
+                                            Samakan Sistem (Rp {formatRp(closingData?.summary?.non_cash_sales ?? 0)})
+                                        </button>
+                                    </div>
+                                    <input
+                                        type="number"
+                                        min={0}
+                                        required
+                                        placeholder="Masukkan total mutasi QRIS / Debit / Transfer"
+                                        value={actualNonCashInput}
+                                        onChange={(e) => setActualNonCashInput(e.target.value)}
+                                        className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2.5 text-sm font-bold text-stone-900 outline-none focus:border-brand-600 dark:border-stone-700 dark:bg-stone-800 dark:text-white"
+                                    />
+                                    {actualNonCashInput !== '' && (
+                                        <div className="mt-1 text-[11px] font-semibold">
+                                            {(() => {
+                                                const diff =
+                                                    Number(actualNonCashInput) -
+                                                    Number(closingData?.summary?.non_cash_sales ?? 0);
+                                                if (diff === 0) {
+                                                    return <span className="text-emerald-600 dark:text-emerald-400">✓ Selisih Non-Tunai: Rp 0 (Sesuai Sistem)</span>;
+                                                }
+                                                return (
+                                                    <span className={diff > 0 ? 'text-sky-600 dark:text-sky-400' : 'text-rose-600 dark:text-rose-400'}>
+                                                        Selisih Non-Tunai: {diff > 0 ? '+' : '-'} Rp {formatRp(Math.abs(diff))}
+                                                    </span>
+                                                );
+                                            })()}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Input 3: Catatan Tutup Toko */}
+                                <div>
+                                    <label className="mb-1.5 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                                        Catatan Tutup Toko (Opsional)
+                                    </label>
+                                    <textarea
+                                        rows={2}
+                                        placeholder="Contoh: Shift malam selesai, laci kasir sudah dihitung & disetor."
+                                        value={closingNotes}
+                                        onChange={(e) => setClosingNotes(e.target.value)}
+                                        className="w-full rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs text-stone-900 outline-none focus:border-brand-600 dark:border-stone-700 dark:bg-stone-800 dark:text-white"
+                                    />
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    disabled={isSavingClosing}
+                                    className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-3 text-xs font-bold text-white shadow-xs transition hover:bg-brand-800 disabled:opacity-60"
+                                >
+                                    <Lock className="h-4 w-4" />
+                                    <span>
+                                        {isSavingClosing
+                                            ? 'Menyimpan...'
+                                            : 'Simpan Rekap Tutup Toko'}
+                                    </span>
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+
+                    {/* Bottom Card: Riwayat Tutup Toko Terbaru */}
+                    <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs dark:border-stone-800 dark:bg-stone-900">
+                        <div className="flex items-center justify-between border-b border-stone-100 pb-3 dark:border-stone-800">
+                            <h3 className="text-sm font-bold text-stone-900 dark:text-white">
+                                Riwayat Tutup Toko Terbaru
+                            </h3>
+                            <span className="text-xs font-semibold text-stone-500">
+                                {(closingData?.history || []).length} rekap
+                            </span>
+                        </div>
+
+                        {(closingData?.history || []).length === 0 ? (
+                            <div className="py-8 text-center text-xs text-stone-400">
+                                Belum ada riwayat rekap tutup toko yang tersimpan.
+                            </div>
+                        ) : (
+                            <div className="mt-3 space-y-2.5">
+                                {(closingData?.history || []).map((item: any) => (
+                                    <div
+                                        key={item.id}
+                                        className="flex flex-col justify-between gap-3 rounded-xl border border-stone-100 bg-stone-50 px-4 py-3 sm:flex-row sm:items-center dark:border-stone-800 dark:bg-stone-800/50"
+                                    >
+                                        <div className="min-w-0 flex-1 space-y-1">
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                                    {item.closing_date_formatted}
+                                                </span>
+                                                <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                                                    Ditutup: {item.closed_at_formatted} • {item.user_name}
+                                                </span>
+                                            </div>
+                                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-stone-700 dark:text-stone-300">
+                                                <span>
+                                                    Omzet: <strong>Rp {formatRp(item.total_sales)}</strong> ({item.total_transactions} trx)
+                                                </span>
+                                                <span>
+                                                    Tunai Aktual: <strong>Rp {formatRp(item.actual_cash)}</strong>
+                                                    {item.cash_variance !== 0 && (
+                                                        <span className={item.cash_variance > 0 ? 'ml-1 text-sky-600' : 'ml-1 text-rose-600'}>
+                                                            ({item.cash_variance > 0 ? '+' : '-'}Rp {formatRp(Math.abs(item.cash_variance))})
+                                                        </span>
+                                                    )}
+                                                </span>
+                                                <span>
+                                                    Non-Tunai Aktual: <strong>Rp {formatRp(item.actual_non_cash)}</strong>
+                                                    {item.non_cash_variance !== 0 && (
+                                                        <span className={item.non_cash_variance > 0 ? 'ml-1 text-sky-600' : 'ml-1 text-rose-600'}>
+                                                            ({item.non_cash_variance > 0 ? '+' : '-'}Rp {formatRp(Math.abs(item.non_cash_variance))})
+                                                        </span>
+                                                    )}
+                                                </span>
+                                            </div>
+                                            {item.notes && (
+                                                <p className="text-[11px] italic text-stone-500 dark:text-stone-400">
+                                                    Catatan: {item.notes}
+                                                </p>
+                                            )}
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDeleteStoreClosing(item.id)}
+                                            className="self-end cursor-pointer rounded-lg p-1.5 text-stone-400 transition hover:bg-rose-50 hover:text-rose-600 sm:self-center dark:hover:bg-rose-950/40"
+                                            title="Hapus riwayat tutup toko"
+                                        >
+                                            <Trash2 className="h-4 w-4" />
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 </div>
             )}

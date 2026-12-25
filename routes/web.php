@@ -56,6 +56,11 @@ Route::middleware(['auth', EnsurePosRole::class])->group(function () {
     Route::post('/pos/finance-expenses', [PosController::class, 'storeFinanceExpense'])->name('pos.finance-expenses.store');
     Route::delete('/pos/finance-expenses/{id}', [PosController::class, 'destroyFinanceExpense'])->name('pos.finance-expenses.destroy');
 
+    // Tutup Toko (Rekap Penjualan Harian & Setoran Laci)
+    Route::get('/pos/store-closing', [PosController::class, 'getStoreClosing'])->name('pos.store-closing.index');
+    Route::post('/pos/store-closing', [PosController::class, 'storeStoreClosing'])->name('pos.store-closing.store');
+    Route::delete('/pos/store-closing/{id}', [PosController::class, 'destroyStoreClosing'])->name('pos.store-closing.destroy');
+
     // Pengaturan Kasir & Profil Printer
     Route::post('/pos/settings', [PosController::class, 'saveSettings'])->name('pos.settings.save');
 
