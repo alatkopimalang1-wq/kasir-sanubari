@@ -579,7 +579,7 @@ class PosController extends Controller
         $cashOut = (float) $cashFlowOutQuery->sum('amount');
         $netCash = $cashSales + $cashIn - $cashOut;
 
-        // Top Selling Products
+        // All Sold Products & Variants Summary
         $orderIds = $orders->pluck('id')->toArray();
         $topProducts = [];
 
@@ -588,7 +588,8 @@ class PosController extends Controller
                 ->select('product_name', 'variant_label', DB::raw('SUM(quantity) as total_qty'), DB::raw('SUM(subtotal) as total_rev'))
                 ->groupBy('product_name', 'variant_label')
                 ->orderByDesc('total_qty')
-                ->take(10)
+                ->orderByDesc('total_rev')
+                ->orderBy('product_name')
                 ->get()
                 ->map(fn ($r) => [
                     'name' => $r->product_name,

@@ -7783,11 +7783,16 @@ function PosContent({
                                 </div>
 
                                 <div className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:p-5 dark:border-stone-800 dark:bg-stone-900">
-                                    <h3 className="flex items-center gap-2 text-sm font-bold text-brand-950 dark:text-white">
-                                        <TrendingUp className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                                        <span>Produk & Varian Terlaris</span>
-                                    </h3>
-                                    <div className="max-h-72 touch-pan-y space-y-2 overflow-y-auto overscroll-y-contain pt-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <h3 className="flex items-center gap-2 text-sm font-bold text-brand-950 dark:text-white">
+                                            <TrendingUp className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                                            <span>Rekap Semua Produk &amp; Varian Terjual</span>
+                                        </h3>
+                                        <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-bold text-stone-600 dark:bg-stone-800 dark:text-stone-300">
+                                            {(reportData?.top_products || []).length} menu
+                                        </span>
+                                    </div>
+                                    <div className="max-h-[28rem] touch-pan-y space-y-2 overflow-y-auto overscroll-y-contain pt-1 pr-1">
                                         {(reportData?.top_products || [])
                                             .length === 0 ? (
                                             <p className="py-4 text-center text-xs text-stone-400 dark:text-stone-400">
